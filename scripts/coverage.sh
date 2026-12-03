@@ -46,7 +46,8 @@ color=$(awk -v p="$pct" 'BEGIN {
 }')
 
 badge="https://img.shields.io/badge/coverage-${pct}%25-${color}"
-current=$(grep -o 'https://img\.shields\.io/badge/coverage-[^"]*' README.md || true)
+# Match only the number and colour, so the badge's style query survives.
+current=$(grep -o 'https://img\.shields\.io/badge/coverage-[^"?)]*' README.md || true)
 
 if [ -z "$current" ]; then
 	echo "coverage: no coverage badge found in README.md" >&2
@@ -69,5 +70,5 @@ if [ "$check" -eq 1 ]; then
 	exit 1
 fi
 
-sed -i -E "s|https://img\.shields\.io/badge/coverage-[^\"]*|${badge}|" README.md
+sed -i -E "s|https://img\.shields\.io/badge/coverage-[^\"?)]*|${badge}|" README.md
 echo "README badge updated: $badge"
