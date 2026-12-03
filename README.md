@@ -4,13 +4,13 @@
 </h1>
 
 [![Since](https://img.shields.io/badge/since-07%2F05%2F2026-2563EB?style=flat-square&logo=github&logoColor=white)](https://github.com/voc0der/Coldarr)
-[![License](https://img.shields.io/github/license/voc0der/Coldarr?style=flat-square&logo=opensourceinitiative)](LICENSE.md)
-[![Release](https://img.shields.io/github/v/release/voc0der/Coldarr?style=flat-square&logo=github)](https://github.com/voc0der/Coldarr/releases/latest)
+[![License](https://img.shields.io/github/license/voc0der/Coldarr?label=&style=flat-square&logo=opensourceinitiative)](LICENSE.md)
+[![Release](https://img.shields.io/github/v/release/voc0der/Coldarr?label=&style=flat-square&logo=github)](https://github.com/voc0der/Coldarr/releases/latest)
 [![CI](https://img.shields.io/github/actions/workflow/status/voc0der/Coldarr/ci.yml?branch=main&label=CI&style=flat-square&logo=githubactions)](https://github.com/voc0der/Coldarr/actions/workflows/ci.yml)
 [![Coverage](https://img.shields.io/badge/coverage-96.0%25-brightgreen?style=flat-square&logo=go)](https://voc0der.github.io/Coldarr/development/contributing/#coverage)
 [![Issues](https://img.shields.io/github/issues/voc0der/Coldarr?style=flat-square&logo=github)](https://github.com/voc0der/Coldarr/issues)
-[![Docker Pulls](https://img.shields.io/docker/pulls/voc0der/coldarr?style=flat-square&logo=docker)](https://hub.docker.com/r/voc0der/coldarr)
-[![Image Size](https://img.shields.io/docker/image-size/voc0der/coldarr?sort=date&style=flat-square&logo=docker)](https://hub.docker.com/r/voc0der/coldarr)
+[![Docker Pulls](https://img.shields.io/docker/pulls/voc0der/coldarr?label=pulls&style=flat-square&logo=docker)](https://hub.docker.com/r/voc0der/coldarr)
+[![Image Size](https://img.shields.io/docker/image-size/voc0der/coldarr?sort=date&label=size&style=flat-square&logo=docker)](https://hub.docker.com/r/voc0der/coldarr)
 
 Move older movies and shows off your main storage and onto overflow drives. Tell Coldarr which drives are which, and it works out what's safe to move and has Radarr and Sonarr do the moving, so their libraries always match what's on disk. New additions, active downloads, and Jellyfin favorites stay on your main storage. With qBittorrent, it can also move finished downloads to a seed drive and clear them out once your trackers are satisfied. Preview each plan first, or put it on a schedule. See the [full feature list](https://voc0der.github.io/Coldarr/features/).
 
