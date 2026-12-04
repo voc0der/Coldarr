@@ -17,6 +17,10 @@ FROM alpine:3.25
 # Alpine ships security fixes to its package repository before it publishes a
 # new base image, so upgrade what the base image already has: a rebuild then
 # picks up a fix as soon as Alpine releases it.
+# A release sets APK_UPGRADE_CACHE_KEY to a value unique to its workflow run,
+# so its upgrade can't come from a layer that an earlier release cached before
+# Alpine's latest fixes.
+ARG APK_UPGRADE_CACHE_KEY=
 RUN apk upgrade --no-cache && apk add --no-cache ca-certificates tzdata su-exec
 
 COPY --from=builder /out/coldarr /usr/local/bin/coldarr
