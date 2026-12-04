@@ -127,7 +127,9 @@ image needs rebuilding, which the next release does. If a release's scan fails,
 nothing is pushed: publish a new release once the cause is fixed, or re-run the
 failed release workflow if a newer base image or Alpine package alone fixes it.
 The build upgrades the base image's Alpine packages, so a fix in Alpine's
-repository doesn't have to wait for a new base image. Record a reviewed
+repository doesn't have to wait for a new base image. Each release run, and
+each re-run, does that upgrade afresh rather than reusing an earlier release's
+cached layer. Record a reviewed
 false positive as an `ignore` rule in a `.grype.yaml` at the repository root. To
 scan the same way with [Grype](https://github.com/anchore/grype):
 
