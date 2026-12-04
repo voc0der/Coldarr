@@ -12,7 +12,7 @@ COPY internal/ internal/
 ARG VERSION=dev
 RUN CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" -o /out/coldarr ./cmd/coldarr
 
-FROM alpine:3.24
+FROM alpine:3.25
 
 # Alpine ships security fixes to its package repository before it publishes a
 # new base image, so upgrade what the base image already has: a rebuild then

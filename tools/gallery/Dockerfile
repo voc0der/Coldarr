@@ -27,7 +27,7 @@ RUN go mod download
 COPY tools/gallery/*.go ./
 RUN CGO_ENABLED=0 go build -trimpath -o /out/gallery .
 
-FROM alpine:3.24
+FROM alpine:3.25
 RUN apk add --no-cache ca-certificates curl tzdata
 COPY --from=builder /out/coldarr /out/gallery /usr/local/bin/
 COPY tools/gallery/fixture.yaml tools/gallery/coldarr.yaml tools/gallery/entrypoint.sh /gallery/
