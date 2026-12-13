@@ -371,6 +371,18 @@ func TestOIDCAutoLoginCommitsLoginPageBeforeStartingAuthorization(t *testing.T) 
 	if script := rec.Body.String(); !strings.Contains(script, `#oidc-login[data-auto-login]`) || !strings.Contains(script, `window.location.replace(login.href)`) {
 		t.Fatal("OIDC auto-login script did not navigate the marked fallback link with location.replace")
 	}
+
+	// The splash shows the logo while it hands over to the provider, before
+	// any session exists, so the image it names must be public.
+	const logo = "/static/icon-192.png"
+	if !strings.Contains(body, `src="`+logo+`"`) {
+		t.Fatalf("auto-login intermediary does not show the logo %s", logo)
+	}
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, logo, nil))
+	if rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != "image/png" {
+		t.Fatalf("GET %s without a session = %d %q, want 200 image/png", logo, rec.Code, rec.Header().Get("Content-Type"))
+	}
 }
 
 func TestOIDCAutoLoginStartsFromADirectLoginVisit(t *testing.T) {
