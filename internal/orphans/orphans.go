@@ -514,6 +514,10 @@ func (s *Store) DeleteDownload(requested string, src Sources, tiers []model.Tier
 	return *found, s.save()
 }
 
+// removeProbe deletes probeWritable's marker file. A variable so tests can
+// make it fail, which no ordinary directory does once creating it worked.
+var removeProbe = os.Remove
+
 // probeWritable attempts to create and remove a small marker file in dir,
 // reporting whether the write actually succeeded - not just what the
 // mount's declared flags claim, since those can lie (a mount can report
@@ -528,7 +532,7 @@ func probeWritable(dir string) (ok bool, reason string) {
 	}
 	name := f.Name()
 	_ = f.Close()
-	if err := os.Remove(name); err != nil {
+	if err := removeProbe(name); err != nil {
 		return false, err.Error()
 	}
 	return true, ""

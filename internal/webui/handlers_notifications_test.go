@@ -5,6 +5,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -133,5 +134,29 @@ func TestNotificationsTest(t *testing.T) {
 	t.Cleanup(failing.Close)
 	if body := test(url.Values{"apprise_url": {failing.URL}}); !strings.Contains(body, "Failed:") || !strings.Contains(body, "424") {
 		t.Fatalf("expected the endpoint's failure shown:\n%s", body)
+	}
+}
+
+// TestNotifications_ReportWhenTheStoreCantBeWritten: an Apprise URL that
+// couldn't be stored, or removed, is reported - never shown as done.
+func TestNotifications_ReportWhenTheStoreCantBeWritten(t *testing.T) {
+	srv := newSettingsTestServer(t)
+	if err := srv.connStore.Set("apprise", secrets.Connection{URL: "https://apprise.example.com/notify/saved"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(filepath.Dir(srv.cfgPath), "connections.enc.json.tmp"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+
+	for name, body := range map[string]string{
+		"save":   serveForm(srv.handleNotificationsSave, "/settings/notifications", url.Values{"apprise_url": {"https://apprise.example.com/notify/new"}, "verbose": {"on"}}).Body.String(),
+		"remove": serveForm(srv.handleNotificationsDelete, "/settings/notifications/delete", nil).Body.String(),
+	} {
+		if !strings.Contains(body, "alert-error") || strings.Contains(body, "alert-ok") {
+			t.Errorf("%s: expected the failed write reported:\n%s", name, body)
+		}
+	}
+	if srv.currentConfig().Notifications.Verbose {
+		t.Error("a save that couldn't store the URL must not apply the rest of the form")
 	}
 }

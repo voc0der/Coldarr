@@ -122,4 +122,12 @@ func TestLidarr(t *testing.T) {
 	if paths, err := lidarr.ArtistPaths(); err != nil || strings.Join(paths, ",") != "/music/Artist A" {
 		t.Errorf("ArtistPaths = %v, %v", paths, err)
 	}
+	// Without the artist list, every artist folder would look orphaned.
+	broken := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "boom", http.StatusInternalServerError)
+	}))
+	defer broken.Close()
+	if paths, err := NewLidarrClient(broken.URL, "key").ArtistPaths(); err == nil {
+		t.Errorf("ArtistPaths with Lidarr failing = %v, want an error, not an empty list", paths)
+	}
 }

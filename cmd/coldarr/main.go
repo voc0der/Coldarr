@@ -22,6 +22,10 @@ var version = "dev"
 
 var configPath string
 
+// exit is os.Exit, a variable so tests can run main without ending the
+// test process.
+var exit = os.Exit
+
 func main() {
 	// So Jellyfin's logs and Dashboard -> Devices name the Coldarr build
 	// that made a request, not a bare "Coldarr".
@@ -29,7 +33,7 @@ func main() {
 
 	if err := newRootCmd().Execute(); err != nil {
 		fmt.Fprintln(os.Stderr, "error:", err)
-		os.Exit(1)
+		exit(1)
 	}
 }
 

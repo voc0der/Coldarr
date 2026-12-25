@@ -420,3 +420,64 @@ func TestLoadOrCreate_MalformedNonceIsAnError(t *testing.T) {
 		})
 	}
 }
+
+// TestLoadOrGenerateKey_ReportsWhatItCannotCreate: the key is written once,
+// on first run. If it can't be, that has to stop the start - connections
+// encrypted under a key that only ever existed in memory would be
+// unreadable after a restart.
+func TestLoadOrGenerateKey_ReportsWhatItCannotCreate(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("running as root - permission bits don't restrict writes")
+	}
+	readOnly := filepath.Join(t.TempDir(), "ro")
+	if err := os.Mkdir(readOnly, 0o500); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := loadOrGenerateKey(filepath.Join(readOnly, "config", ".coldarr.key")); err == nil || !strings.Contains(err.Error(), "creating") {
+		t.Errorf("key in a directory that can't be created: err = %v", err)
+	}
+	if _, err := loadOrGenerateKey(filepath.Join(readOnly, ".coldarr.key")); err == nil || !strings.Contains(err.Error(), "writing encryption key") {
+		t.Errorf("key in a read-only directory: err = %v", err)
+	}
+}
+
+// TestUnusableKeyNeverPersists: AES takes only 16, 24 or 32-byte keys. With
+// any other, both directions fail, and a save leaves no file behind rather
+// than one holding something that can't be read back.
+func TestUnusableKeyNeverPersists(t *testing.T) {
+	short := []byte("too short")
+	if _, err := encrypt(short, Connection{URL: "http://radarr:7878"}); err == nil || !strings.Contains(err.Error(), "initializing cipher") {
+		t.Errorf("encrypt error = %v, want a cipher error", err)
+	}
+	if _, err := decrypt(short, encryptedBlob{}); err == nil || !strings.Contains(err.Error(), "initializing cipher") {
+		t.Errorf("decrypt error = %v, want a cipher error", err)
+	}
+
+	s, err := LoadOrCreate(t.TempDir())
+	if err != nil {
+		t.Fatalf("LoadOrCreate: %v", err)
+	}
+	s.key = short
+	if err := s.Set("radarr", Connection{URL: "http://radarr:7878", APIKey: "k"}); err == nil || !strings.Contains(err.Error(), `encrypting connection for "radarr"`) {
+		t.Errorf("Set error = %v, want it to name the connection", err)
+	}
+	if _, err := os.Stat(s.dataPath); !os.IsNotExist(err) {
+		t.Errorf("a failed encryption left a connection store behind: %v", err)
+	}
+}
+
+// TestDecrypt_ContentsThatAreNotAConnection: something sealed under the
+// right key but holding no connection is an error, not an empty connection.
+func TestDecrypt_ContentsThatAreNotAConnection(t *testing.T) {
+	key := make([]byte, 32)
+	gcm, err := newGCM(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	nonce := make([]byte, gcm.NonceSize())
+	blob := encryptedBlob{Nonce: nonce, Ciphertext: gcm.Seal(nil, nonce, []byte("not json"), nil)} //nolint:gosec // a fixed nonce seals one throwaway test value
+	if conn, err := decrypt(key, blob); err == nil {
+		t.Fatalf("decrypt = %+v, want an error", conn)
+	}
+}

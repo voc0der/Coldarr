@@ -9,8 +9,9 @@ import (
 )
 
 // TestServe_ReportsWhyItCannotStart: serve only returns when the GUI can't
-// run, and each reason is reported - a config it can't load, listen
-// options that don't fit together, or an address that's taken.
+// run, and each reason is reported - a config, connection store or cache it
+// can't load, listen options that don't fit together, or an address that's
+// taken.
 func TestServe_ReportsWhyItCannotStart(t *testing.T) {
 	t.Setenv("COLDARR_PASSWORD", "pw")
 	taken, err := net.Listen("tcp", "127.0.0.1:0")
@@ -25,12 +26,21 @@ func TestServe_ReportsWhyItCannotStart(t *testing.T) {
 	}
 	fresh := filepath.Join(t.TempDir(), "coldarr.yaml") // a fresh install: no file yet
 
+	noStore := filepath.Join(t.TempDir(), "coldarr.yaml")
+	breakConnectionStore(t, filepath.Dir(noStore))
+	corruptCache := filepath.Join(t.TempDir(), "coldarr.yaml")
+	if err := os.WriteFile(filepath.Join(filepath.Dir(corruptCache), "coldarr-linkcache.json"), []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
 	tests := []struct {
 		name    string
 		args    []string
 		wantErr string
 	}{
 		{name: "unreadable config", args: []string{"--config", broken, "serve"}, wantErr: "parsing config"},
+		{name: "unreadable connection store", args: []string{"--config", noStore, "serve"}, wantErr: "reading encryption key"},
+		{name: "corrupt cache", args: []string{"--config", corruptCache, "serve"}, wantErr: "parsing link cache"},
 		{name: "certificate without a key", args: []string{"--config", fresh, "serve", "--listen", "127.0.0.1:0", "--tls-cert-file", "cert.pem"}, wantErr: "both TLS certificate and key files"},
 		{name: "bad proxy CIDR", args: []string{"--config", fresh, "serve", "--trusted-reverse-proxies-cidr", "10.0.0.0/33"}, wantErr: "parsing trusted reverse proxy CIDR"},
 		{name: "address taken", args: []string{"--config", fresh, "serve", "--listen", taken.Addr().String()}, wantErr: "address already in use"},

@@ -154,9 +154,7 @@ func post(url, tag, title, body string, lvl Level, markdown bool) error {
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
 	enc.SetEscapeHTML(false)
-	if err := enc.Encode(p); err != nil {
-		return fmt.Errorf("encoding notification: %w", err)
-	}
+	_ = enc.Encode(p) // payload is all strings, which always encode
 	data := buf.Bytes()
 
 	client := &http.Client{Timeout: 15 * time.Second}

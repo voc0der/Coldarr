@@ -170,3 +170,36 @@ func TestLoadAndNil(t *testing.T) {
 		t.Error("a cache that can't be saved should say so")
 	}
 }
+
+func TestRefresh_ReportsAFailedSave(t *testing.T) {
+	tests := []struct {
+		name string
+		// breakSave runs after a successful Load, so the failure is the
+		// save's own.
+		breakSave func(path string) error
+		now       time.Time
+		wantErr   string
+	}{
+		{name: "time cannot be encoded", breakSave: func(string) error { return nil }, now: time.Date(10000, 1, 1, 0, 0, 0, 0, time.UTC), wantErr: "encoding tracker cache"},
+		{name: "directory cannot be created", breakSave: func(path string) error { return os.WriteFile(filepath.Dir(path), nil, 0o600) }, wantErr: "creating tracker cache directory"},
+		{name: "temp file cannot be written", breakSave: func(path string) error { return os.MkdirAll(path+".tmp", 0o750) }, wantErr: "writing"},
+		{name: "file replaced by a directory", breakSave: func(path string) error { return os.MkdirAll(path, 0o750) }, wantErr: "saving"},
+	}
+	f := newFakeTrackers(t, map[string][]string{"a": {"tracker.example.org"}})
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "state", "trackers.json")
+			s, err := Load(path)
+			if err != nil {
+				t.Fatalf("Load: %v", err)
+			}
+			if err := tt.breakSave(path); err != nil {
+				t.Fatalf("breakSave: %v", err)
+			}
+			_, err = s.Refresh(qbit.NewClient(f.URL, qbit.Auth{}), []qbit.Torrent{{Hash: "a"}}, tt.now)
+			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+				t.Fatalf("Refresh error = %v, want one containing %q", err, tt.wantErr)
+			}
+		})
+	}
+}

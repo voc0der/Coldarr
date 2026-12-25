@@ -2,11 +2,13 @@ package arrapi
 
 import (
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -52,6 +54,23 @@ func TestClient_TransportAndDecodingErrors(t *testing.T) {
 	t.Run("malformed base URL", func(t *testing.T) {
 		if _, err := NewRadarrClient("http://radarr host:7878", "key").Ping(); err == nil || !strings.Contains(err.Error(), "building request") {
 			t.Fatalf("Ping error = %v, want a request-building error", err)
+		}
+	})
+
+	t.Run("response cut short", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Length", "1000")
+			_, _ = w.Write([]byte(`{"version": "5.0"`))
+		}))
+		defer srv.Close()
+		if _, err := NewRadarrClient(srv.URL, "key").Ping(); err == nil || !strings.Contains(err.Error(), "reading response") {
+			t.Fatalf("Ping error = %v, want a reading error, not half a response decoded", err)
+		}
+	})
+
+	t.Run("body that can't be encoded", func(t *testing.T) {
+		if err := newClient("http://radarr:7878", "key").post("/api/v3/command", make(chan int), nil); err == nil || !strings.Contains(err.Error(), "encoding request body") {
+			t.Fatalf("post error = %v, want an encoding error", err)
 		}
 	})
 }
@@ -142,6 +161,53 @@ func TestRunCommand_FailedStartIsAnError(t *testing.T) {
 
 	if err := NewSonarrClient(srv.URL, "key").RescanSeries(7); err == nil || !strings.Contains(err.Error(), "POST /api/v3/command") {
 		t.Fatalf("RescanSeries error = %v, want the failed POST reported", err)
+	}
+}
+
+// roundTripFunc answers requests in-process: a real connection's goroutines
+// would keep synctest's clock from moving.
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func jsonResponse(r *http.Request, body string) *http.Response {
+	return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(body)), Request: r}
+}
+
+// TestRunCommand_GivesUpAfterTwoMinutes: a command that never finishes -
+// stuck behind a long queue, say - can't hold its caller forever.
+func TestRunCommand_GivesUpAfterTwoMinutes(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := newClient("http://radarr:7878", "key")
+		c.http.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			return jsonResponse(r, `{"id": 42, "status": "queued"}`), nil
+		})
+
+		start := time.Now()
+		err := c.runCommand(map[string]any{"name": "RescanMovie", "movieId": 5})
+		if err == nil || !strings.Contains(err.Error(), `command 42 did not finish within 2m (last status "queued")`) {
+			t.Fatalf("runCommand error = %v, want it to give up and say where the command got to", err)
+		}
+		if waited := time.Since(start); waited < 2*time.Minute || waited > 2*time.Minute+time.Second {
+			t.Errorf("gave up after %v, want two minutes", waited)
+		}
+	})
+}
+
+// TestRunCommand_LostTrackOfTheCommand: once a command is running, not
+// being able to ask how it's doing is a failure - never taken for done.
+func TestRunCommand_LostTrackOfTheCommand(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost {
+			_, _ = w.Write([]byte(`{"id": 42, "status": "queued"}`))
+			return
+		}
+		http.Error(w, "restarting", http.StatusServiceUnavailable)
+	}))
+	defer srv.Close()
+
+	if err := NewRadarrClient(srv.URL, "key").RescanMovie(5); err == nil || !strings.Contains(err.Error(), "GET /api/v3/command/42") {
+		t.Fatalf("RescanMovie error = %v, want the failed poll reported", err)
 	}
 }
 

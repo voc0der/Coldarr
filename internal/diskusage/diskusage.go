@@ -69,6 +69,10 @@ func DeviceID(path string) (uint64, error) {
 	if err != nil {
 		return 0, fmt.Errorf("stat %s: %w", path, err)
 	}
+	return deviceOf(path, info)
+}
+
+func deviceOf(path string, info os.FileInfo) (uint64, error) {
 	stat, ok := info.Sys().(*syscall.Stat_t)
 	if !ok {
 		return 0, fmt.Errorf("cannot determine device for %s on this platform", path)
@@ -210,6 +214,15 @@ func CheckPath(path string, requireMount bool) error {
 		return checkOnOwnDrive(path)
 	}
 	return nil
+}
+
+// CheckedStat returns path's usage once CheckPath has passed it, so a path
+// that isn't usable is never measured.
+func CheckedStat(path string, requireMount bool) (Usage, error) {
+	if err := CheckPath(path, requireMount); err != nil {
+		return Usage{}, err
+	}
+	return Stat(path)
 }
 
 // Plus returns u with deltaBytes more used (or, negative, freed), as a

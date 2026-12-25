@@ -1,10 +1,12 @@
 package webui
 
 import (
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -310,6 +312,17 @@ func TestScheduledTrackerScan(t *testing.T) {
 		t.Fatalf("notifications = %+v", got)
 	}
 
+	// By hand, it looks up only what's new since, and counts as a run too.
+	qb.add(t, fakeTorrent{Hash: "b1", Name: "B", SavePath: "/downloads", Progress: 0.5})
+	qb.trackers["b1"] = []string{"tracker.example.org"}
+	before := srv.taskState(taskScanTrackers).LastRan
+	if body := serveForm(srv.handleScanTrackersNow, "/settings/scheduler/scan_trackers/run", nil).Body.String(); !strings.Contains(body, "Tracker scan finished - 1 download(s) looked up.") {
+		t.Errorf("Scan now:\n%s", body)
+	}
+	if !srv.taskState(taskScanTrackers).LastRan.After(before) {
+		t.Error("a manual scan should count as the task's last run")
+	}
+
 	qb.Close()
 	srv.runScheduledScanTrackers(time.Now())
 	if got := apprise.notifications(); len(got) != 2 || got[1]["type"] != "failure" {
@@ -317,7 +330,7 @@ func TestScheduledTrackerScan(t *testing.T) {
 	}
 
 	rec := serveForm(srv.handleScanTrackersNow, "/settings/scheduler/scan_trackers/run", nil)
-	if !strings.Contains(rec.Body.String(), "listing qBittorrent") {
+	if !strings.Contains(rec.Body.String(), "listing qBittorrent") || strings.Contains(rec.Body.String(), "alert-ok") {
 		t.Errorf("Scan now with qBittorrent down:\n%s", rec.Body.String())
 	}
 }
@@ -345,5 +358,61 @@ func TestDownloadsSettings_Removal(t *testing.T) {
 	}
 	if got := srv.currentConfig().Torrents.Removal.Mode; got != config.RemovalReport {
 		t.Errorf("a refused save changed the mode to %q", got)
+	}
+}
+
+// TestDownloadsSettings_UnreadableHistory: every engine needs the move
+// history, so with it unreadable the page still opens, shows the saved
+// rules and says why the live labels are missing - and a tracker scan
+// fails saying the same.
+func TestDownloadsSettings_UnreadableHistory(t *testing.T) {
+	srv, qb := newDownloadsSettingsServer(t)
+	qb.categories["tv"] = ""
+	if err := srv.updateTorrents(func(c *config.TorrentsConfig) {
+		c.Labels = []config.LabelRule{{Label: "movies", Action: config.LabelMove}}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	srv.cfg.History.Path = filepath.Join(filepath.Dir(srv.cfgPath), "history.json")
+	if err := os.WriteFile(srv.cfg.History.Path, []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	data := srv.downloadsSettingsData()
+	if !strings.Contains(data.LabelsError, "parsing history") || len(data.Labels) != 1 || data.Labels[0].Label != "movies" {
+		t.Errorf("data = %+v, want only the saved rule, with the history error", data)
+	}
+	if body := serveForm(srv.handleDownloadsTrackerScan, "/settings/downloads/trackers/scan", nil).Body.String(); !strings.Contains(body, "parsing history") {
+		t.Errorf("tracker scan:\n%s", body)
+	}
+	if !srv.taskState(taskScanTrackers).LastRan.IsZero() {
+		t.Error("a scan that never started must not count as the task's run")
+	}
+}
+
+// TestDownloadsSettings_FailedWriteChangesNothing: settings that can't be
+// written to coldarr.yaml aren't applied either - least of all the one that
+// starts deleting downloads.
+func TestDownloadsSettings_FailedWriteChangesNothing(t *testing.T) {
+	srv, _ := newDownloadsSettingsServer(t)
+	if err := os.Mkdir(srv.cfgPath+".tmp", 0o750); err != nil {
+		t.Fatal(err)
+	}
+	body := serveForm(srv.handleDownloadsRemovalSave, "/settings/downloads/removal", url.Values{"mode": {"remove"}, "max_per_run": {"10"}}).Body.String()
+	if !strings.Contains(body, "alert-error") || strings.Contains(body, "Removal settings saved.") {
+		t.Errorf("expected the failed save reported:\n%s", body)
+	}
+	if got := srv.currentConfig().Torrents.Removal.EffectiveMode(); got != config.RemovalOff {
+		t.Errorf("removal mode = %q, want it left off", got)
+	}
+}
+
+func TestFirstErr(t *testing.T) {
+	a, b := errors.New("a"), errors.New("b")
+	if got := firstErr(nil, a, b); !errors.Is(got, a) {
+		t.Errorf("firstErr(nil, a, b) = %v, want a", got)
+	}
+	if got := firstErr(nil, nil); got != nil {
+		t.Errorf("firstErr(nil, nil) = %v, want nil", got)
 	}
 }

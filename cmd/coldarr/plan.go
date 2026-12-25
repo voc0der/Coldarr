@@ -28,11 +28,7 @@ func newPlanCmd() *cobra.Command {
 			report.TierUsage(os.Stdout, inv)
 			report.Warnings(os.Stdout, inv.Warnings)
 
-			plan, err := e.BuildPlan(inv, now)
-			if err != nil {
-				return err
-			}
-
+			plan := e.BuildPlan(inv, now)
 			report.Plan(os.Stdout, plan)
 			report.ProjectedUsage(os.Stdout, inv.UsableUsage(), plan.FinalUsage, inv.Tiers)
 			return nil

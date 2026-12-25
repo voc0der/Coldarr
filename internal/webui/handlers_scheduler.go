@@ -322,14 +322,7 @@ func (s *Server) runScheduledPlan(now time.Time) {
 		return
 	}
 
-	plan, err := eng.BuildPlan(inv, now)
-	if err != nil {
-		log.Printf("scheduler: run-plan: %v", err)
-		n.Summary("Scheduled apply failed", err.Error(), notify.LevelFailure)
-		s.recordPlanRan(now)
-		return
-	}
-
+	plan := eng.BuildPlan(inv, now)
 	if len(plan.Entries) == 0 {
 		s.recordPlanRan(now)
 		n.Summary("Scheduled apply: nothing to move", "No cold-eligible items found on hot storage with room to accept them.", notify.LevelInfo)

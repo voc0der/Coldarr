@@ -161,9 +161,9 @@ var ErrItemNotFound = errors.New("jellyfin: item not found")
 // post issues a POST, logging the request and its outcome - endpoint,
 // query params, status, and any response body. These endpoints answer 204
 // with no content on success, so the body is only ever worth seeing when
-// something went wrong; it's logged rather than returned. body may be nil
-// for endpoints that take none.
-func (c *Client) post(path string, query url.Values, body []byte) error {
+// something went wrong; it's logged rather than returned. body is sent as
+// JSON, and may be nil for endpoints that take none.
+func (c *Client) post(path string, query url.Values, body any) error {
 	u := c.baseURL + path
 	if len(query) > 0 {
 		u += "?" + query.Encode()
@@ -171,7 +171,11 @@ func (c *Client) post(path string, query url.Values, body []byte) error {
 
 	var reader io.Reader
 	if body != nil {
-		reader = bytes.NewReader(body)
+		data, err := json.Marshal(body)
+		if err != nil {
+			return fmt.Errorf("POST %s: encoding request: %w", path, err)
+		}
+		reader = bytes.NewReader(data)
 	}
 	req, err := http.NewRequest(http.MethodPost, u, reader)
 	if err != nil {
@@ -344,14 +348,9 @@ func (c *Client) ReportMediaUpdated(paths []string, updateType string) error {
 		return nil
 	}
 
-	body, err := json.Marshal(struct {
+	return c.post("/Library/Media/Updated", nil, struct {
 		Updates []mediaUpdate `json:"Updates"`
 	}{Updates: updates})
-	if err != nil {
-		return fmt.Errorf("encoding media update: %w", err)
-	}
-
-	return c.post("/Library/Media/Updated", nil, body)
 }
 
 // Ping confirms the connection works and returns Jellyfin's reported
@@ -771,17 +770,8 @@ func (c *Client) setDateCreated(itemID, userID string, added time.Time) error {
 	for _, field := range itemUpdateOptionalFields {
 		delete(item, field)
 	}
-	stamp, err := json.Marshal(added.UTC().Format(jellyfinTimeLayout))
-	if err != nil {
-		return fmt.Errorf("encoding date added: %w", err)
-	}
-	item["DateCreated"] = stamp
-
-	payload, err := json.Marshal(item)
-	if err != nil {
-		return fmt.Errorf("encoding item %s: %w", itemID, err)
-	}
-	return c.post("/Items/"+url.PathEscape(itemID), nil, payload)
+	item["DateCreated"] = json.RawMessage(strconv.Quote(added.UTC().Format(jellyfinTimeLayout)))
+	return c.post("/Items/"+url.PathEscape(itemID), nil, item)
 }
 
 // MovedItem is one item's relocation, in the folder paths Jellyfin

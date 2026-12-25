@@ -509,10 +509,7 @@ func TestStartApply_RefusesWhenStorageUnavailable(t *testing.T) {
 	if err != nil {
 		t.Fatalf("BuildInventory: %v", err)
 	}
-	plan, err := eng.BuildPlan(inv, now)
-	if err != nil {
-		t.Fatalf("BuildPlan: %v", err)
-	}
+	plan := eng.BuildPlan(inv, now)
 	if len(plan.Entries) == 0 {
 		t.Fatal("test setup: expected a non-empty plan while storage is healthy")
 	}
@@ -554,10 +551,7 @@ func TestTick_RunScheduledPlan_SkipsWhenApplyAlreadyInFlight(t *testing.T) {
 	if err != nil {
 		t.Fatalf("BuildInventory: %v", err)
 	}
-	plan, err := eng.BuildPlan(inv, now)
-	if err != nil {
-		t.Fatalf("BuildPlan: %v", err)
-	}
+	plan := eng.BuildPlan(inv, now)
 	if len(plan.Entries) == 0 {
 		t.Fatal("test setup: expected at least one planned move")
 	}
@@ -646,10 +640,7 @@ func TestStartApply_RefusesWhileArrStillExecutingMoves(t *testing.T) {
 	if err != nil {
 		t.Fatalf("BuildInventory: %v", err)
 	}
-	plan, err := eng.BuildPlan(inv, now)
-	if err != nil {
-		t.Fatalf("BuildPlan: %v", err)
-	}
+	plan := eng.BuildPlan(inv, now)
 	if len(plan.Entries) == 0 {
 		t.Fatal("test setup: expected at least one planned move")
 	}

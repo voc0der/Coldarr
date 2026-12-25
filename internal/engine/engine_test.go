@@ -628,7 +628,10 @@ func TestNew_WiresConfiguredConnections(t *testing.T) {
 	store := testStore(t, dir, map[string]secrets.Connection{
 		"radarr":   {URL: "http://radarr:7878", APIKey: "r"},
 		"sonarr":   {URL: "http://sonarr:8989", APIKey: "s"},
+		"lidarr":   {URL: "http://lidarr:8686", APIKey: "l"},
 		"jellyfin": {URL: "http://jellyfin:8096", APIKey: "j", Enabled: true},
+		// qBittorrent can be reachable with no credentials at all.
+		"qbittorrent": {URL: "http://qbittorrent:8080"},
 	})
 
 	// The quality-cutoff cache lives next to the history file, not at a
@@ -644,6 +647,9 @@ func TestNew_WiresConfiguredConnections(t *testing.T) {
 	}
 	if e.Radarr == nil || e.Sonarr == nil {
 		t.Fatalf("expected both Arr clients, got Radarr=%v Sonarr=%v", e.Radarr, e.Sonarr)
+	}
+	if e.Lidarr == nil || e.Qbit == nil {
+		t.Fatalf("expected Lidarr and qBittorrent clients, got Lidarr=%v Qbit=%v", e.Lidarr, e.Qbit)
 	}
 	if e.JellyfinClient() == nil {
 		t.Fatal("expected an enabled Jellyfin connection to produce a client")
@@ -685,6 +691,9 @@ func TestNew_FailsOnCorruptState(t *testing.T) {
 	}{
 		{name: "history", file: "history.json", wantErr: "parsing history"},
 		{name: "cutoff cache", file: "coldarr-cutoffcache.json", wantErr: "parsing quality-cutoff cache"},
+		{name: "import cache", file: "coldarr-imports.json", wantErr: "parsing import cache"},
+		{name: "download history", file: "coldarr-download-history.json", wantErr: "parsing download history"},
+		{name: "tracker cache", file: "coldarr-trackers.json", wantErr: "parsing tracker cache"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -958,10 +967,7 @@ func TestBuildPlan_MovesAnEligibleItemToColdStorage(t *testing.T) {
 	if err != nil {
 		t.Fatalf("BuildInventory: %v", err)
 	}
-	plan, err := e.BuildPlan(inv, now)
-	if err != nil {
-		t.Fatalf("BuildPlan: %v", err)
-	}
+	plan := e.BuildPlan(inv, now)
 	if len(plan.Entries) != 1 {
 		t.Fatalf("plan entries = %+v, want Movie A planned", plan.Entries)
 	}
@@ -1016,10 +1022,7 @@ func TestBuildPlan_NeverUsesDownloadsTiers(t *testing.T) {
 	if _, ok := inv.PathStatus[seedDir]; !ok {
 		t.Fatal("downloads tier paths should still be checked and measured")
 	}
-	plan, err := e.BuildPlan(inv, now)
-	if err != nil {
-		t.Fatalf("BuildPlan: %v", err)
-	}
+	plan := e.BuildPlan(inv, now)
 	if len(plan.Entries) != 1 || plan.Entries[0].Item.Title != "Movie A" || plan.Entries[0].ToPath != coldDir {
 		t.Fatalf("plan = %+v, want only Movie A, moved to the library cold tier", plan.Entries)
 	}

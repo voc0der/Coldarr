@@ -424,8 +424,9 @@ func TestTierForm_DownloadsTiers(t *testing.T) {
 		t.Errorf("seed = %+v, want a deletable downloads tier keeping its max", got)
 	}
 
-	// A library tier can't be made deletable, even by a crafted form.
-	rec = serveForm(srv.handleTierCreate, "/settings/tiers", coldTierForm("sat", t.TempDir(), map[string]string{"access": "allow_deletes"}))
+	// A library tier - picked here, as the form now offers the choice -
+	// can't be made deletable, even by a crafted form.
+	rec = serveForm(srv.handleTierCreate, "/settings/tiers", coldTierForm("sat", t.TempDir(), map[string]string{"domain": "library", "access": "allow_deletes"}))
 	if rec.Code != http.StatusSeeOther || srv.currentConfig().Tiers[2].AllowDeletes || srv.currentConfig().Tiers[2].IsDownloads() {
 		t.Errorf("a library tier came back %+v, want it saved read-only", srv.currentConfig().Tiers[2])
 	}

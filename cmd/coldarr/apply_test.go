@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -9,9 +10,13 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/vocoder/coldarr/internal/history"
+	"github.com/vocoder/coldarr/internal/model"
 	"github.com/vocoder/coldarr/internal/mover"
+	"github.com/vocoder/coldarr/internal/planner"
 )
 
 func TestReportAndPlan_AreReadOnly(t *testing.T) {
@@ -153,6 +158,45 @@ func TestApply_RefusesUnsafeStarts(t *testing.T) {
 	}
 }
 
+// TestCommands_UnreadableLibrary: with Radarr's library unreadable there is
+// nothing to report on or plan from.
+func TestCommands_UnreadableLibrary(t *testing.T) {
+	cfgPath, hotDir, _ := testConfig(t)
+	radarr := newFakeRadarr(t, hotDir)
+	connectRadarr(t, cfgPath, radarr.URL)
+	radarr.mu.Lock()
+	radarr.moviesDown = true
+	radarr.mu.Unlock()
+
+	for _, args := range [][]string{{"report"}, {"plan"}, {"apply", "--yes"}} {
+		out, err := runColdarr(t, append([]string{"--config", cfgPath}, args...)...)
+		if err == nil || !strings.Contains(err.Error(), "GET /api/v3/movie") || out != "" {
+			t.Errorf("%s = %q, %v; want only Radarr's error", args[0], out, err)
+		}
+	}
+	if moves := radarr.movesRequested(); len(moves) != 0 {
+		t.Errorf("moves requested = %v, want none", moves)
+	}
+}
+
+// TestPrintProgressUntilDone: a move is announced when it starts and when
+// it ends, and nothing is printed in between however long it takes.
+func TestPrintProgressUntilDone(t *testing.T) {
+	out := captureStdout(t, func() {
+		synctest.Test(t, func(t *testing.T) {
+			movers := &mover.Movers{CheckStorage: func() error {
+				time.Sleep(5 * time.Second) // two looks while it's moving
+				return errors.New("drive unplugged")
+			}}
+			plan := &planner.Plan{Entries: []planner.MoveEntry{{Item: model.MediaItem{ArrApp: "radarr", ID: 1, Title: "Movie A"}, ToPath: "/cold"}}}
+			printProgressUntilDone(movers.Apply(plan, nil))
+		})
+	})
+	if want := "  moving:  Movie A -> /cold\n  failed:  Movie A: drive unplugged\n"; out != want {
+		t.Errorf("printed %q, want %q", out, want)
+	}
+}
+
 func TestApply_FailedMovesFailTheCommand(t *testing.T) {
 	cfgPath, hotDir, _ := testConfig(t)
 	radarr := newFakeRadarr(t, hotDir)
@@ -221,5 +265,47 @@ func TestApply_FinishesJellyfinsRefresh(t *testing.T) {
 	defer mu.Unlock()
 	if len(refreshed) != 1 || refreshed[0] != "/Items/jf-movie-a/Refresh" {
 		t.Fatalf("Jellyfin refreshes = %v, want the moved item refreshed at its new path", refreshed)
+	}
+}
+
+// TestApply_JellyfinTroubleIsOnlyAWarning: the files have moved whether or
+// not Jellyfin could be told, so apply still succeeds - but says on stderr
+// what Jellyfin missed.
+func TestApply_JellyfinTroubleIsOnlyAWarning(t *testing.T) {
+	cfgPath, hotDir, coldDir := testConfig(t)
+	radarr := newFakeRadarr(t, hotDir)
+	connectRadarr(t, cfgPath, radarr.URL)
+	t.Setenv("COLDARR_JELLYFIN_RESOLVE_INTERVAL", "10ms")
+	t.Setenv("COLDARR_JELLYFIN_RESOLVE_TIMEOUT", "50ms")
+
+	// Favorites can be read, which a plan can't do without, and nothing else.
+	jellyfin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/Users":
+			_, _ = w.Write([]byte(`[{"Id": "u1"}]`))
+		case r.URL.Query().Get("Filters") == "IsFavorite":
+			_, _ = w.Write([]byte(`{"Items": []}`))
+		default:
+			http.Error(w, "boom", http.StatusInternalServerError)
+		}
+	}))
+	t.Cleanup(jellyfin.Close)
+	if _, err := runColdarr(t, "--config", cfgPath, "connections", "set", "jellyfin", "--url", jellyfin.URL, "--api-key", "test"); err != nil {
+		t.Fatal(err)
+	}
+
+	var out string
+	var err error
+	warnings := captureStderr(t, func() { out, err = runColdarr(t, "--config", cfgPath, "apply", "--yes") })
+	if err != nil || !strings.Contains(out, "Moved 1 item(s).") {
+		t.Fatalf("apply = %v, want it to succeed:\n%s", err, out)
+	}
+	if moves := radarr.movesRequested(); len(moves) != 1 || moves[0] != coldDir {
+		t.Errorf("moves requested = %v, want Movie A moved to %s", moves, coldDir)
+	}
+	for _, want := range []string{"warning: reading Jellyfin's date added for the planned items:", "warning: jellyfin update:"} {
+		if !strings.Contains(warnings, want) {
+			t.Errorf("stderr is missing %q:\n%s", want, warnings)
+		}
 	}
 }

@@ -13,7 +13,9 @@ import (
 	"time"
 
 	"github.com/vocoder/coldarr/internal/config"
+	"github.com/vocoder/coldarr/internal/diskusage"
 	"github.com/vocoder/coldarr/internal/model"
+	"github.com/vocoder/coldarr/internal/mover"
 	"github.com/vocoder/coldarr/internal/secrets"
 )
 
@@ -60,6 +62,8 @@ type fakeQbittorrent struct {
 	// dropDeletes answers delete requests without removing anything - a
 	// request qBittorrent accepted but never carried out.
 	dropDeletes bool
+	// failLabels makes setCategory answer 409 whatever the category.
+	failLabels bool
 }
 
 func newFakeQbittorrent(t *testing.T) *fakeQbittorrent {
@@ -95,6 +99,21 @@ func (f *fakeQbittorrent) add(t *testing.T, tor fakeTorrent) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.torrents = append(f.torrents, &tor)
+}
+
+// addFetching records a download still in progress onto savePath's disk,
+// with a hundredth of that disk left to write - space any plan holds back,
+// and enough to show in its projected usage.
+func (f *fakeQbittorrent) addFetching(t *testing.T, savePath string) {
+	t.Helper()
+	usage, err := diskusage.Stat(savePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.add(t, fakeTorrent{
+		Hash: "fetching", Name: "Still.Fetching", Category: "manual", SavePath: savePath, State: "downloading", Progress: 0.5,
+		AmountLeft: int64(usage.TotalBytes / 100), //nolint:gosec // no disk is anywhere near an int64 of bytes
+	})
 }
 
 func (f *fakeQbittorrent) serve(w http.ResponseWriter, r *http.Request) {
@@ -147,7 +166,7 @@ func (f *fakeQbittorrent) serve(w http.ResponseWriter, r *http.Request) {
 		f.categories[r.PostForm.Get("category")] = r.PostForm.Get("savePath")
 	case "/api/v2/torrents/setCategory":
 		category := r.PostForm.Get("category")
-		if _, ok := f.categories[category]; !ok && category != "" {
+		if _, ok := f.categories[category]; f.failLabels || (!ok && category != "") {
 			http.Error(w, "Incorrect category name", http.StatusConflict)
 			return
 		}
@@ -306,14 +325,20 @@ type fakeArrDownloads struct {
 	mu       sync.Mutex
 	queue    []string
 	imported map[string]bool
+	// broken is the API paths answering 500.
+	broken map[string]bool
 }
 
 func newFakeArrDownloads(t *testing.T) *fakeArrDownloads {
 	t.Helper()
-	f := &fakeArrDownloads{imported: map[string]bool{}}
+	f := &fakeArrDownloads{imported: map[string]bool{}, broken: map[string]bool{}}
 	f.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
 		defer f.mu.Unlock()
+		if f.broken[r.URL.Path] {
+			fail500(w, r)
+			return
+		}
 		switch r.URL.Path {
 		case "/api/v3/queue":
 			records := []map[string]any{}
@@ -363,6 +388,33 @@ func (f *fakeArrDownloads) setImported(hash string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.imported[strings.ToUpper(hash)] = true
+}
+
+// breakPath makes an API path answer 500 from now on.
+func (f *fakeArrDownloads) breakPath(path string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.broken[path] = true
+}
+
+// breakHistory leaves the move history unparseable, which stops any engine
+// being built.
+func (f *downloadsTestServer) breakHistory(t *testing.T) {
+	t.Helper()
+	if err := os.WriteFile(f.cfg.History.Path, []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// holdLock holds the mover lock for the rest of the test, as an apply from
+// the CLI would.
+func (f *downloadsTestServer) holdLock(t *testing.T) {
+	t.Helper()
+	lock, err := mover.AcquireLock(f.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = lock.Release() })
 }
 
 // waitDownloadsIdle waits for the downloads run to finish, relabels and

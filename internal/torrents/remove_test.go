@@ -2,6 +2,7 @@ package torrents
 
 import (
 	"net/http"
+	"net/http/httptest"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -109,6 +110,32 @@ func TestPlanRemovals_SharedFiles(t *testing.T) {
 	}
 	if r := byName["Pack.REPACK"]; !r.DeleteFiles {
 		t.Errorf("Pack.REPACK = %+v - a name that merely starts the same shares nothing", r)
+	}
+}
+
+// TestPlanRemovals_CountsTheShorterSeed: a removal covering several
+// downloads is reported by the one that seeded least, wherever it's listed,
+// along with the rule that one met.
+func TestPlanRemovals_CountsTheShorterSeed(t *testing.T) {
+	longer, shorter := done("a", "Both", "/seed/Both", 40), done("b", "Both", "/seed/Both", 20)
+	shorter.Seeding.Rule = "tracker.example.org: 20 days"
+
+	plan := PlanRemovals([]*Download{longer, shorter}, nil, 25)
+	if len(plan.Removals) != 1 {
+		t.Fatalf("removals = %+v, want the pair as one", plan.Removals)
+	}
+	if r := plan.Removals[0]; r.Seeded != 20*24*time.Hour || r.Rule != shorter.Seeding.Rule {
+		t.Errorf("removal = %+v, want 20 days under the shorter one's rule", r)
+	}
+}
+
+// TestPlanRemovals_NoContentPath: qBittorrent has no content path for a
+// download whose metadata it never got. With nothing to say which files are
+// its own, it's never removed - and an empty path matches no library item.
+func TestPlanRemovals_NoContentPath(t *testing.T) {
+	plan := PlanRemovals([]*Download{done("a", "Magnet", "", 30)}, []string{"/data/media/Movie A"}, 25)
+	if len(plan.Removals) != 0 || len(plan.Held) != 0 {
+		t.Errorf("plan = %+v, want nothing removed or held", plan)
 	}
 }
 
@@ -240,5 +267,44 @@ func TestRemover(t *testing.T) {
 	}
 	if days(36*time.Hour) != "1.5 days" {
 		t.Errorf("days(36h) = %q", days(36*time.Hour))
+	}
+}
+
+// TestRemover_AfterTheDelete: once the delete has been sent, what's left to
+// go wrong is not being able to check it, or to record it. Both say how far
+// the removal got.
+func TestRemover_AfterTheDelete(t *testing.T) {
+	finished := execTorrent{Hash: "a", Name: "Done", State: "stalledUP", SavePath: "/seed", ContentPath: "/seed/Done", Progress: 1, SeedingTime: 30 * 24 * 3600, CompletionOn: time.Now().Add(-30 * 24 * time.Hour).Unix()}
+	r := Removal{Name: "Done", Names: []string{"Done"}, Hashes: []string{"a"}, ContentPath: "/seed/Done", DeleteFiles: true}
+	// Now is left unset: the seeding re-check runs on the real clock.
+	remover := func(url string, log *history.DownloadLog) *Remover {
+		return &Remover{Qbit: qbit.NewClient(url, qbit.Auth{}), Trackers: trackerMap{"a": {"other.net"}}, Seeding: config.SeedingConfig{MinSeedDays: 1}, Log: log}
+	}
+
+	// qBittorrent stops answering right after the delete.
+	qb := newExecQbit(t, finished)
+	deleted := false
+	flaky := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if deleted {
+			http.Error(w, "restarting", http.StatusServiceUnavailable)
+			return
+		}
+		deleted = r.URL.Path == "/api/v2/torrents/delete"
+		qb.Config.Handler.ServeHTTP(w, r)
+	}))
+	defer flaky.Close()
+	log, err := history.LoadDownloadLog(filepath.Join(t.TempDir(), "downloads.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := remover(flaky.URL, log).Remove(r); err == nil || !strings.Contains(err.Error(), "checking Done was removed") {
+		t.Errorf("Remove = %v, want the failed check reported", err)
+	}
+	if ev := log.Recent(1); len(ev) != 0 {
+		t.Errorf("logged = %+v, want nothing recorded as removed when it couldn't be checked", ev)
+	}
+
+	if err := remover(newExecQbit(t, finished).URL, unwritableLog(t)).Remove(r); err == nil || !strings.Contains(err.Error(), "removed Done, but recording it failed") {
+		t.Errorf("Remove with an unwritable log = %v, want the removal acknowledged and the failure reported", err)
 	}
 }

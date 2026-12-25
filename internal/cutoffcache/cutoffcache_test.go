@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/vocoder/coldarr/internal/arrapi"
 )
@@ -194,5 +195,35 @@ func TestRefresh_ReportsAFailedSave(t *testing.T) {
 				t.Fatalf("Refresh error = %v, want one containing %q", err, tt.wantErr)
 			}
 		})
+	}
+}
+
+// TestSave_UnencodableSnapshotLeavesTheFileAlone: JSON has no way to write
+// a year past 9999, which a badly wrong clock can produce. The save is
+// refused before the good copy on disk is touched.
+func TestSave_UnencodableSnapshotLeavesTheFileAlone(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "cutoffcache.json")
+	s, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if err := s.Refresh(nil, nil); err != nil {
+		t.Fatalf("Refresh: %v", err)
+	}
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("ReadFile: %v", err)
+	}
+
+	s.snap.RefreshedAt = time.Date(10000, 1, 1, 0, 0, 0, 0, time.UTC)
+	if err := s.save(); err == nil || !strings.Contains(err.Error(), "encoding quality-cutoff cache") {
+		t.Fatalf("save error = %v, want an encoding error", err)
+	}
+	after, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("ReadFile: %v", err)
+	}
+	if string(after) != string(before) {
+		t.Errorf("cache on disk = %s, want it unchanged: %s", after, before)
 	}
 }

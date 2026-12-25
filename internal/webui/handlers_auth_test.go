@@ -240,4 +240,21 @@ func TestAuthSave_ReportsWhatCouldNotBeSaved(t *testing.T) {
 			t.Fatalf("expected the half-saved state spelled out:\n%s", rec.Body.String())
 		}
 	})
+
+	t.Run("clearing the secret store", func(t *testing.T) {
+		srv := newAuthTestServer(t, false)
+		// A client saved without a secret, while OIDC is still off.
+		off := map[string]string{"enabled": "", "client_secret": ""}
+		if rec := serveForm(srv.handleAuthSave, "/settings/auth", oidcSettingsForm(off)); !strings.Contains(rec.Body.String(), "OIDC auth settings saved.") {
+			t.Fatalf("saving a client without its secret:\n%s", rec.Body.String())
+		}
+		if err := os.Mkdir(filepath.Join(filepath.Dir(srv.cfgPath), "connections.enc.json.tmp"), 0o750); err != nil {
+			t.Fatal(err)
+		}
+		off["client_id"] = ""
+		rec := serveForm(srv.handleAuthSave, "/settings/auth", oidcSettingsForm(off))
+		if !strings.Contains(rec.Body.String(), "auth settings saved, but removing stored OIDC secret failed") {
+			t.Fatalf("expected the half-saved state spelled out:\n%s", rec.Body.String())
+		}
+	})
 }

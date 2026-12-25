@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -286,6 +287,112 @@ func TestClient_TransportAndShapeFailures(t *testing.T) {
 	err := NewClient(verbose.URL, Auth{}).SetLocation([]string{"a"}, "/seed")
 	if err == nil || !strings.Contains(err.Error(), "unexpected status 502") || !strings.HasSuffix(err.Error(), "...") || len(err.Error()) > 500 {
 		t.Errorf("502 with a long body: err = %v, want the status and a shortened body", err)
+	}
+}
+
+// TestClient_RequestFailures covers a request that never gets a usable
+// answer: each is an error, never an empty list - "qBittorrent has no
+// downloads" would make every file it seeds look orphaned.
+func TestClient_RequestFailures(t *testing.T) {
+	if _, err := NewClient("http://qbit host:8080", Auth{}).Torrents(); err == nil || !strings.Contains(err.Error(), "building request") {
+		t.Errorf("malformed URL: err = %v, want a request-building error", err)
+	}
+
+	cut := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Length", "1000")
+		_, _ = w.Write([]byte(`[`))
+	}))
+	defer cut.Close()
+	if _, err := NewClient(cut.URL, Auth{}).Torrents(); err == nil || !strings.Contains(err.Error(), "reading response") {
+		t.Errorf("response cut short: err = %v, want a reading error", err)
+	}
+
+	broken := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "boom", http.StatusInternalServerError)
+	}))
+	defer broken.Close()
+	c := NewClient(broken.URL, Auth{})
+	if cats, err := c.Categories(); err == nil || cats != nil {
+		t.Errorf("Categories = %v, %v; want an error", cats, err)
+	}
+	if tags, err := c.Tags(); err == nil || tags != nil {
+		t.Errorf("Tags = %v, %v; want an error", tags, err)
+	}
+
+	dead := httptest.NewServer(http.NotFoundHandler())
+	dead.Close()
+	if _, err := NewClient(dead.URL, Auth{Username: "admin", Password: "secret"}).Version(); err == nil || !strings.Contains(err.Error(), "/api/v2/auth/login") {
+		t.Errorf("unreachable at sign-in: err = %v, want the login request named", err)
+	}
+}
+
+// TestClient_LapsedSessionThatCannotBeRenewed: signing in again is tried
+// once. If the password has changed since, or qBittorrent goes away right
+// after, that's the error the caller sees.
+func TestClient_LapsedSessionThatCannotBeRenewed(t *testing.T) {
+	t.Run("password changed", func(t *testing.T) {
+		f := newFakeQbit(t)
+		c := NewClient(f.URL, Auth{Username: "admin", Password: "secret"})
+		if _, err := c.Version(); err != nil {
+			t.Fatalf("Version: %v", err)
+		}
+		f.expireSessions()
+		f.mu.Lock()
+		f.password = "changed"
+		f.mu.Unlock()
+
+		var authErr *AuthError
+		if _, err := c.Version(); !errors.As(err, &authErr) || !strings.Contains(err.Error(), "rejected the username or password") {
+			t.Fatalf("Version error = %v, want the rejected login", err)
+		}
+		if n := f.loginCount(); n != 2 {
+			t.Errorf("logins = %d, want the first and one retry", n)
+		}
+	})
+
+	t.Run("connection lost after signing in again", func(t *testing.T) {
+		var asked atomic.Int32
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch {
+			case r.URL.Path == "/api/v2/auth/login":
+				_, _ = w.Write([]byte("Ok."))
+			case asked.Add(1) == 1:
+				http.Error(w, "Forbidden", http.StatusForbidden)
+			default:
+				panic(http.ErrAbortHandler) // drops the connection mid-request
+			}
+		}))
+		defer srv.Close()
+
+		_, err := NewClient(srv.URL, Auth{Username: "admin", Password: "secret"}).Version()
+		if err == nil || !strings.Contains(err.Error(), "GET /api/v2/app/version") {
+			t.Fatalf("Version error = %v, want the retried request's failure", err)
+		}
+	})
+}
+
+// TestClient_BannedWithoutAnExplanation: a proxy can strip the body off a
+// 403, which must not leave a dangling ": " on the message.
+func TestClient_BannedWithoutAnExplanation(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+	}))
+	defer srv.Close()
+	_, err := NewClient(srv.URL, Auth{Username: "admin", Password: "secret"}).Version()
+	if err == nil || !strings.HasSuffix(err.Error(), "too many failed logins") {
+		t.Fatalf("Version error = %v, want it to end at the reason", err)
+	}
+}
+
+// TestTorrents_UnreadableTagsAreAnError: tags in a shape Coldarr doesn't
+// know fail the listing. Read as "no tags", a download tagged to be left
+// alone would lose that protection.
+func TestTorrents_UnreadableTagsAreAnError(t *testing.T) {
+	f := newFakeQbit(t)
+	f.noAuth = true
+	f.torrents = `[{"hash": "abc", "tags": 5}]`
+	if list, err := NewClient(f.URL, Auth{}).Torrents(); err == nil || !strings.Contains(err.Error(), "decoding response") {
+		t.Fatalf("Torrents = %v, %v; want a decoding error", list, err)
 	}
 }
 

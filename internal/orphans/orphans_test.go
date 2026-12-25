@@ -2,6 +2,7 @@ package orphans
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -9,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/vocoder/coldarr/internal/arrapi"
 	"github.com/vocoder/coldarr/internal/jellyfin"
@@ -448,11 +450,14 @@ func TestRefresh_UnreadableFolderFailsTheScan(t *testing.T) {
 	tests := []struct {
 		name       string
 		unreadable string
+		mode       os.FileMode
 		wantErr    string
 	}{
 		// Not tracked by anything, so it's a candidate whose size the scan
 		// can't measure.
 		{name: "orphan folder", unreadable: "Orphan", wantErr: "sizing"},
+		// Its files can be listed, but not looked at.
+		{name: "orphan folder that can only be listed", unreadable: "Orphan", mode: 0o400, wantErr: "sizing"},
 		// An organizational folder above a tracked movie, so the scan has
 		// to descend through it.
 		{name: "organizational folder", unreadable: "Movies", wantErr: "reading"},
@@ -462,8 +467,9 @@ func TestRefresh_UnreadableFolderFailsTheScan(t *testing.T) {
 			tierDir := t.TempDir()
 			mustMkdir(t, filepath.Join(tierDir, "Movies", "Movie A"))
 			mustMkdir(t, filepath.Join(tierDir, "Orphan"))
+			mustWriteFile(t, filepath.Join(tierDir, "Orphan", "video.mkv"), 10)
 			locked := filepath.Join(tierDir, tt.unreadable)
-			if err := os.Chmod(locked, 0o000); err != nil {
+			if err := os.Chmod(locked, tt.mode); err != nil {
 				t.Fatalf("Chmod: %v", err)
 			}
 			t.Cleanup(func() { _ = os.Chmod(locked, 0o750) }) //nolint:gosec // restoring so t.TempDir() cleanup can remove it
@@ -484,6 +490,59 @@ func TestRefresh_UnreadableFolderFailsTheScan(t *testing.T) {
 				t.Error("a failed Refresh must not update the stored snapshot")
 			}
 		})
+	}
+}
+
+// TestRefresh_LidarrArtistsAreKnown: an artist folder on a scanned tier
+// belongs to Lidarr. Without Lidarr's answer it would look orphaned, so a
+// failed lookup fails the scan.
+func TestRefresh_LidarrArtistsAreKnown(t *testing.T) {
+	tierDir := t.TempDir()
+	artist := filepath.Join(tierDir, "Artist A")
+	mustMkdir(t, artist)
+	mustMkdir(t, filepath.Join(tierDir, "Orphan"))
+	tiers := []model.Tier{{Name: "cold", Role: model.RoleCold, Paths: []string{tierDir}, Media: []model.MediaType{model.Movie}}}
+
+	down := false
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if down {
+			http.Error(w, "boom", http.StatusInternalServerError)
+			return
+		}
+		_ = json.NewEncoder(w).Encode([]map[string]string{{"path": artist + "/"}})
+	}))
+	defer srv.Close()
+	src := Sources{Lidarr: arrapi.NewLidarrClient(srv.URL, "key")}
+
+	s, err := Load(t.TempDir() + "/orphans.json")
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if err := s.Refresh(src, tiers); err != nil {
+		t.Fatalf("Refresh: %v", err)
+	}
+	if got := s.Get().Candidates; len(got) != 1 || got[0].Path != filepath.Join(tierDir, "Orphan") {
+		t.Fatalf("candidates = %+v, want only the folder Lidarr doesn't know", got)
+	}
+
+	down = true
+	if err := s.Refresh(src, tiers); err == nil || !strings.Contains(err.Error(), "fetching lidarr artists") {
+		t.Fatalf("Refresh with Lidarr down = %v, want its failure reported", err)
+	}
+	if got := s.Get().Candidates; len(got) != 1 {
+		t.Errorf("a failed Refresh changed the candidates to %+v", got)
+	}
+}
+
+// TestProbeWritable_CleanupFailure: a folder that takes a new file but
+// won't give it up again can't have anything deleted from it either, which
+// is what the probe is for.
+func TestProbeWritable_CleanupFailure(t *testing.T) {
+	removeProbe = func(string) error { return errors.New("operation not permitted") }
+	t.Cleanup(func() { removeProbe = os.Remove })
+
+	if ok, reason := probeWritable(t.TempDir()); ok || reason != "operation not permitted" {
+		t.Fatalf("probeWritable = %v, %q; want not writable, with the reason", ok, reason)
 	}
 }
 
@@ -541,5 +600,35 @@ func TestRefresh_ReportsAFailedSave(t *testing.T) {
 				t.Fatalf("Refresh error = %v, want one containing %q", err, tt.wantErr)
 			}
 		})
+	}
+}
+
+// TestSave_UnencodableSnapshotLeavesTheFileAlone: JSON has no way to write
+// a year past 9999, which a badly wrong clock can produce. The save is
+// refused before the good copy on disk is touched.
+func TestSave_UnencodableSnapshotLeavesTheFileAlone(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "orphans.json")
+	s, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if err := s.Refresh(Sources{}, nil); err != nil {
+		t.Fatalf("Refresh: %v", err)
+	}
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("ReadFile: %v", err)
+	}
+
+	s.snap.ScannedAt = time.Date(10000, 1, 1, 0, 0, 0, 0, time.UTC)
+	if err := s.save(); err == nil || !strings.Contains(err.Error(), "encoding orphan scan cache") {
+		t.Fatalf("save error = %v, want an encoding error", err)
+	}
+	after, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("ReadFile: %v", err)
+	}
+	if string(after) != string(before) {
+		t.Errorf("cache on disk = %s, want it unchanged: %s", after, before)
 	}
 }

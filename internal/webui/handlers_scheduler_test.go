@@ -86,6 +86,22 @@ func TestHandleSchedulerSave_SavesEachTask(t *testing.T) {
 	}
 }
 
+// TestHandleSchedulerSave_EveryMustBeANumber: an interval that isn't a
+// number is refused, never read as some default the operator didn't pick.
+func TestHandleSchedulerSave_EveryMustBeANumber(t *testing.T) {
+	for _, every := range []string{"", "two", "1.5"} {
+		srv := newSettingsTestServer(t)
+		body := serveForm(srv.handleSchedulerSave, "/settings/scheduler/rescan_cold",
+			url.Values{"enabled": {"on"}, "unit": {"hourly"}, "every": {every}}, "task", "rescan_cold").Body.String()
+		if !strings.Contains(body, "every must be") || strings.Contains(body, "Schedule saved.") {
+			t.Errorf("every %q: expected it refused:\n%s", every, body)
+		}
+		if srv.currentConfig().Scheduler.RescanCold.Enabled {
+			t.Errorf("every %q: the schedule was saved anyway", every)
+		}
+	}
+}
+
 func TestHandleSchedulerSave_RejectsUnknownTasksAndDays(t *testing.T) {
 	srv := newSettingsTestServer(t)
 
@@ -247,6 +263,7 @@ func TestScheduledTasks_NeverOverlapThemselves(t *testing.T) {
 		"refresh links":       {&srv.refreshLinksMu, srv.runScheduledRefreshLinks, srv.getLastRanRefreshLinks},
 		"scan cutoffs":        {&srv.scanCutoffsMu, srv.runScheduledScanCutoffs, srv.getLastRanScanCutoffs},
 		"scan orphans":        {&srv.scanOrphansMu, srv.runScheduledScanOrphans, srv.getLastRanScanOrphans},
+		"scan trackers":       {&srv.scanTrackersMu, srv.runScheduledScanTrackers, func() time.Time { return srv.taskState(taskScanTrackers).LastRan }},
 	} {
 		task.mu.Lock()
 		task.run(time.Now())

@@ -222,14 +222,10 @@ func compareSizes(current, recorded int64) string {
 	if absInt64(delta) <= sizeCompareToleranceBytes {
 		return "match"
 	}
-	switch {
-	case current > recorded:
+	if current > recorded {
 		return "grew"
-	case current < recorded:
-		return "shrank"
-	default:
-		return "match"
 	}
+	return "shrank"
 }
 
 // sizeCompareToleranceBytes matches the history page's one-decimal GB

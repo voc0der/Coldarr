@@ -50,6 +50,25 @@ func TestDeviceID_NonexistentPath(t *testing.T) {
 	}
 }
 
+// foreignFileInfo is what a filesystem that isn't the operating system's
+// own reports: no syscall.Stat_t behind it.
+type foreignFileInfo struct{ os.FileInfo }
+
+func (foreignFileInfo) Sys() any { return nil }
+
+// TestDeviceOf_UnknownPlatformIsAnError: a device that can't be determined
+// is an error, never device 0 - which every other undeterminable path would
+// then appear to share a drive with.
+func TestDeviceOf_UnknownPlatformIsAnError(t *testing.T) {
+	info, err := os.Stat(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := deviceOf("/mnt/remote", foreignFileInfo{info}); err == nil || !strings.Contains(err.Error(), "cannot determine device for /mnt/remote") {
+		t.Fatalf("deviceOf error = %v, want it to say the device can't be determined", err)
+	}
+}
+
 func TestCheckPath_NonexistentPath(t *testing.T) {
 	err := CheckPath(filepath.Join(t.TempDir(), "missing"), false)
 	if err == nil {
@@ -255,6 +274,32 @@ func TestCheckPath_RequireMount_FailsClosedOnAnUnusableMountTable(t *testing.T) 
 			t.Fatalf("CheckPath error = %v, want a refusal when the path's filesystem can't be found", err)
 		}
 	})
+}
+
+// TestCheckOnOwnDrive_PathVanished: the drive can go between CheckPath
+// seeing the directory and working out what it's mounted on.
+func TestCheckOnOwnDrive_PathVanished(t *testing.T) {
+	err := checkOnOwnDrive(filepath.Join(t.TempDir(), "unplugged"))
+	if err == nil || !strings.Contains(err.Error(), "resolving") {
+		t.Fatalf("checkOnOwnDrive error = %v, want it to say the path can't be resolved", err)
+	}
+}
+
+// TestCheckedStat: a usable path is measured; one that fails its check
+// returns that check's error and no numbers, so the system disk's usage is
+// never mistaken for a missing drive's.
+func TestCheckedStat(t *testing.T) {
+	drive := driveDir(t)
+	usage, err := CheckedStat(drive, false)
+	if err != nil || usage.Path != drive || usage.TotalBytes == 0 {
+		t.Fatalf("CheckedStat = %+v, %v; want the path's usage", usage, err)
+	}
+
+	withMountInfo(t, "20 1 8:2 / / rw,relatime - ext4 /dev/sda2 rw")
+	usage, err = CheckedStat(drive, true)
+	if err == nil || !strings.Contains(err.Error(), "is on the system disk") || usage != (Usage{}) {
+		t.Fatalf("CheckedStat on the system disk = %+v, %v; want a refusal and no usage", usage, err)
+	}
 }
 
 // TestCheckPath_PathBeneathAFile: a tier path configured under a regular

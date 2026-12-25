@@ -1,6 +1,8 @@
 package webui
 
 import (
+	"errors"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -223,6 +225,8 @@ func TestVerify_CompleteModeCountsTheFilesOnDisk(t *testing.T) {
 	mustSparseFile(t, filepath.Join(movieDir, "movie.nfo"), 4<<10)
 	showDir := t.TempDir()
 	mustSparseFile(t, filepath.Join(showDir, "Season 01", "S01E01.MP4"), 2<<20)
+	upgradedDir := t.TempDir()
+	mustSparseFile(t, filepath.Join(upgradedDir, "S01E01.mkv"), 1<<30)
 
 	radarr := arrSizeServer(t, map[string]route{
 		"POST /api/v3/command":  {201, `{"id": 7, "status": "queued"}`},
@@ -234,11 +238,13 @@ func TestVerify_CompleteModeCountsTheFilesOnDisk(t *testing.T) {
 	sonarr := arrSizeServer(t, map[string]route{
 		"POST /api/v3/command": {503, `busy`},
 		"GET /api/v3/series/3": {200, `{"id": 3, "path": "` + showDir + `", "statistics": {"sizeOnDisk": 2097152}}`},
+		"GET /api/v3/series/4": {200, `{"id": 4, "path": "` + upgradedDir + `", "statistics": {"sizeOnDisk": 2097152}}`},
 	})
 	srv := newVerifyTestServer(t, radarr.URL, sonarr.URL,
 		history.Record{ArrApp: "radarr", ItemID: 1, Title: "Movie A", SizeBytes: 3 << 20, MovedAt: time.Now()},
 		history.Record{ArrApp: "radarr", ItemID: 2, Title: "Vanished Folder", SizeBytes: 5, MovedAt: time.Now()},
 		history.Record{ArrApp: "sonarr", ItemID: 3, Title: "Show A", SizeBytes: 2 << 20, MovedAt: time.Now()},
+		history.Record{ArrApp: "sonarr", ItemID: 4, Title: "Upgraded Show", SizeBytes: 2 << 20, MovedAt: time.Now()},
 	)
 
 	data := runVerify(t, srv, "complete")
@@ -254,6 +260,10 @@ func TestVerify_CompleteModeCountsTheFilesOnDisk(t *testing.T) {
 	if show.SizeStatus != "match" || !strings.Contains(show.Note, "rescan request failed") || !strings.Contains(show.Note, "checked the files on disk anyway") {
 		t.Errorf("Show A = %+v, want a match noting the failed rescan", show)
 	}
+	// Two things to say about one entry: both are said.
+	if grew := entryByTitle(t, data, "Upgraded Show"); grew.SizeStatus != "grew" || !strings.Contains(grew.Note, "rescan request failed") || !strings.Contains(grew.Note, " - larger than when moved") {
+		t.Errorf("Upgraded Show = %+v, want it grown, noting the failed rescan too", grew)
+	}
 	if gone := entryByTitle(t, data, "Vanished Folder"); gone.Status != "failed" || !strings.Contains(gone.Err, "walking") {
 		t.Errorf("Vanished Folder = %+v, want it failed walking a folder that isn't there", gone)
 	}
@@ -264,6 +274,41 @@ func TestVerify_CompleteModeCountsTheFilesOnDisk(t *testing.T) {
 		if e.Record.Title == "Movie A" && (e.CurrentSize != 3<<20 || e.ArrSize != 999) {
 			t.Errorf("Movie A measured %d bytes on disk (Radarr says %d), want %d and 999", e.CurrentSize, e.ArrSize, 3<<20)
 		}
+	}
+}
+
+// TestVerify_AppNoLongerConfigured: moves outlive the connection they were
+// made through, so checking one whose app is gone says that rather than
+// calling the item missing.
+func TestVerify_AppNoLongerConfigured(t *testing.T) {
+	srv := newVerifyTestServer(t, "", "",
+		history.Record{ArrApp: "radarr", ItemID: 1, Title: "Movie A", SizeBytes: 1 << 30, MovedAt: time.Now()},
+		history.Record{ArrApp: "sonarr", ItemID: 2, Title: "Show A", SizeBytes: 1 << 30, MovedAt: time.Now()},
+	)
+	data := runVerify(t, srv, "quick")
+	for title, want := range map[string]string{"Movie A": "radarr is not configured", "Show A": "sonarr is not configured"} {
+		if e := entryByTitle(t, data, title); e.Status != "failed" || e.Err != want {
+			t.Errorf("%s = %+v, want failed with %q", title, e, want)
+		}
+	}
+}
+
+// TestWalkMediaSize_UnreadableFileFailsTheCheck: a file that's listed but
+// can't be looked at would make the total quietly too small, and the item
+// look like it shrank - so it fails the check instead.
+func TestWalkMediaSize_UnreadableFileFailsTheCheck(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores directory permissions")
+	}
+	dir := filepath.Join(t.TempDir(), "Movie A")
+	mustSparseFile(t, filepath.Join(dir, "Movie A.mkv"), 1<<20)
+	if err := os.Chmod(dir, 0o400); err != nil { // listable, but nothing in it can be opened
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) }) //nolint:gosec // the test's own directory, so it can be cleaned up
+
+	if size, err := walkMediaSize(dir); !errors.Is(err, fs.ErrPermission) {
+		t.Errorf("walkMediaSize = %d, %v, want the permission error", size, err)
 	}
 }
 

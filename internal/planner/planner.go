@@ -94,7 +94,7 @@ type Plan struct {
 // Build computes a move plan. It never mutates its input; all usage
 // bookkeeping happens on a working copy so callers can inspect Input.Usage
 // unchanged afterward.
-func Build(in Input) (*Plan, error) {
+func Build(in Input) *Plan {
 	working := make(map[string]diskusage.Usage, len(in.Usage))
 	for k, v := range in.Usage {
 		working[k] = v
@@ -197,7 +197,7 @@ func Build(in Input) (*Plan, error) {
 	}
 
 	plan.FinalUsage = working
-	return plan, nil
+	return plan
 }
 
 // attemptReclaims places the largest feasible reclaim set in one phase (up to

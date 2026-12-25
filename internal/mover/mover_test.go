@@ -1505,6 +1505,16 @@ func TestApply_UnknownArrAppFailsWithoutAMove(t *testing.T) {
 	}
 }
 
+// TestConfirmLanded_UnknownAppNeverLands: with no app to ask, a landing is
+// unconfirmed - never assumed.
+func TestConfirmLanded_UnknownAppNeverLands(t *testing.T) {
+	x := arrExecutor{m: &Movers{}}
+	landed, path, err := x.ConfirmLanded(planner.MoveEntry{Item: model.MediaItem{ArrApp: "readarr", ID: 1, Title: "Book A"}})
+	if landed || path != "" || err == nil || !strings.Contains(err.Error(), `unknown arr app "readarr"`) {
+		t.Fatalf("ConfirmLanded = %v, %q, %v; want an error naming the app", landed, path, err)
+	}
+}
+
 // TestApply_UnobservableDestinationIsNeverWrittenBlind: if free space at
 // the destination can't be read just before the move, the move is refused
 // rather than sent on the plan's possibly stale numbers.

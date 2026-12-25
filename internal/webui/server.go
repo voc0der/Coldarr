@@ -8,9 +8,9 @@ import (
 	"bytes"
 	"fmt"
 	"html/template"
-	"io/fs"
 	"log"
 	"net/http"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"sync"
@@ -182,28 +182,29 @@ type ListenOptions struct {
 }
 
 func (o ListenOptions) Validate() error {
+	_, err := o.validate()
+	return err
+}
+
+// validate is Validate, returning the trusted proxies it parsed.
+func (o ListenOptions) validate() ([]netip.Prefix, error) {
 	if (o.TLSCertFile == "") != (o.TLSKeyFile == "") {
-		return fmt.Errorf("both TLS certificate and key files are required when serving HTTPS")
+		return nil, fmt.Errorf("both TLS certificate and key files are required when serving HTTPS")
 	}
-	if o.TrustedReverseProxyCIDRs != "" {
-		if _, err := parseTrustedReverseProxyCIDRs(o.TrustedReverseProxyCIDRs); err != nil {
-			return err
-		}
+	if o.TrustedReverseProxyCIDRs == "" {
+		return nil, nil
 	}
-	return nil
+	return parseTrustedReverseProxyCIDRs(o.TrustedReverseProxyCIDRs)
 }
 
 func (s *Server) ListenAndServe(opts ListenOptions) error {
-	if err := opts.Validate(); err != nil {
+	proxies, err := opts.validate()
+	if err != nil {
 		return err
 	}
 
 	handler := s.routes()
-	if opts.TrustedReverseProxyCIDRs != "" {
-		proxies, err := parseTrustedReverseProxyCIDRs(opts.TrustedReverseProxyCIDRs)
-		if err != nil {
-			return err
-		}
+	if len(proxies) > 0 {
 		handler = trustedReverseProxyMiddleware(handler, proxies)
 		log.Printf("coldarr web GUI trusting forwarded headers from %s", opts.TrustedReverseProxyCIDRs)
 	}
@@ -303,11 +304,8 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("GET /history/verify/status", s.handleVerifyStatus)
 	mux.HandleFunc("GET /history/verify/status/partial", s.handleVerifyStatusPartial)
 
-	staticSub, err := fs.Sub(staticFS, "static")
-	if err != nil {
-		panic(err)
-	}
-	mux.Handle("GET /static/", http.StripPrefix("/static/", http.FileServerFS(staticSub)))
+	// staticFS holds its files under static/, the path they're served at.
+	mux.Handle("GET /static/", http.FileServerFS(staticFS))
 
 	return browserSecurity(s.authMiddleware(mux))
 }

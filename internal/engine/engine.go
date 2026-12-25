@@ -165,9 +165,7 @@ func (e *Engine) checkPaths() map[string]PathStatus {
 		for _, path := range tier.Paths {
 			status := PathStatus{Tier: tier, Path: path}
 
-			if err := diskusage.CheckPath(path, tier.RequireMount); err != nil {
-				status.Err = err
-			} else if u, err := diskusage.Stat(path); err != nil {
+			if u, err := diskusage.CheckedStat(path, tier.RequireMount); err != nil {
 				status.Err = err
 			} else {
 				status.Usage = u
@@ -447,8 +445,8 @@ func (e *Engine) BuildInventory(now time.Time) (*Inventory, error) {
 //
 // Space that downloads still in progress will write is treated as already
 // used (see Inventory.Reserved), so the projected usage includes it.
-func (e *Engine) BuildPlan(inv *Inventory, now time.Time) (*planner.Plan, error) {
-	plan, err := planner.Build(planner.Input{
+func (e *Engine) BuildPlan(inv *Inventory, now time.Time) *planner.Plan {
+	plan := planner.Build(planner.Input{
 		Tiers:    model.TiersIn(inv.Tiers, model.DomainLibrary),
 		Usage:    applyReservations(inv.UsableUsage(), inv.Reserved),
 		VolumeOf: inv.VolumeOf(),
@@ -457,11 +455,8 @@ func (e *Engine) BuildPlan(inv *Inventory, now time.Time) (*planner.Plan, error)
 		Policy:   e.Cfg.Policy,
 		Now:      now,
 	})
-	if err != nil {
-		return nil, err
-	}
 	plan.Warnings = append(plan.Warnings, reservationNotes(inv.Reserved, inv.Tiers)...)
-	return plan, nil
+	return plan
 }
 
 // Movers returns a mover.Movers configured with production settle-timing
