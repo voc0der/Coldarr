@@ -141,6 +141,20 @@ func TestSignInClient(t *testing.T) {
 	}
 }
 
+func TestClientAddr(t *testing.T) {
+	for remote, want := range map[string]string{
+		"203.0.113.7:4711":                 "203.0.113.7",
+		"[2001:db8:1:2:aaaa::1%eth0]:4711": "2001:db8:1:2:aaaa::1",
+		"unix-socket":                      "an unknown address",
+	} {
+		r := httptest.NewRequest(http.MethodPost, "/login", nil)
+		r.RemoteAddr = remote
+		if got := clientAddr(r); got != want {
+			t.Errorf("clientAddr(%q) = %q, want %q", remote, got, want)
+		}
+	}
+}
+
 // postPassword submits the password form from remote.
 func postPassword(handler http.Handler, remote, password string) *httptest.ResponseRecorder {
 	rec := httptest.NewRecorder()

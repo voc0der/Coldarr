@@ -78,10 +78,7 @@ func TestCurrentApplyStatus_HidesResultPastTTL(t *testing.T) {
 	if err != nil {
 		t.Fatalf("BuildInventory: %v", err)
 	}
-	plan, err := eng.BuildPlan(inv, now)
-	if err != nil {
-		t.Fatalf("BuildPlan: %v", err)
-	}
+	plan := eng.BuildPlan(inv, now)
 	if len(plan.Entries) == 0 {
 		t.Fatal("test setup: expected at least one planned move")
 	}
@@ -165,10 +162,7 @@ func TestStartApply_StartsUserDataRestoreOnceAtVeryEnd(t *testing.T) {
 	if err != nil {
 		t.Fatalf("BuildInventory: %v", err)
 	}
-	plan, err := eng.BuildPlan(inv, now)
-	if err != nil {
-		t.Fatalf("BuildPlan: %v", err)
-	}
+	plan := eng.BuildPlan(inv, now)
 	if len(plan.Entries) != 1 {
 		t.Fatalf("test setup: plan entries = %d, want 1", len(plan.Entries))
 	}
@@ -257,6 +251,33 @@ func TestPlanPage_RefusalShowsNoPlan(t *testing.T) {
 				t.Fatalf("refused plan still says it's a dry run awaiting Apply:\n%s", body)
 			}
 		})
+	}
+}
+
+// TestPlanPage_ProjectsUsage: the space downloads still in progress will
+// take from a library disk shows in the projected usage beside the moves.
+func TestPlanPage_ProjectsUsage(t *testing.T) {
+	dir, hotDir, coldDir := testTierDirs(t)
+	srv := newTestServer(t, dir, hotDir, coldDir, newFakeRadarr(t, hotDir).URL, "", false)
+	qb := newFakeQbittorrent(t)
+	qb.addFetching(t, hotDir)
+	if err := srv.connStore.Set("qbittorrent", secrets.Connection{URL: qb.URL}); err != nil {
+		t.Fatal(err)
+	}
+
+	data := srv.buildPlanData()
+	if data.Error != "" || len(data.Usage) != 2 {
+		t.Fatalf("plan = %+v, want a usage row for each path on the shared disk", data)
+	}
+	for _, row := range data.Usage {
+		if row.After <= row.Before {
+			t.Errorf("usage = %+v, want the space still to be written counted", row)
+		}
+	}
+	rec := httptest.NewRecorder()
+	srv.handlePlanPage(rec, httptest.NewRequest(http.MethodGet, "/plan", nil))
+	if !strings.Contains(rec.Body.String(), "Projected usage") {
+		t.Errorf("the page should show the projection:\n%s", rec.Body.String())
 	}
 }
 
@@ -537,10 +558,7 @@ func startPlannedApply(t *testing.T, srv *Server, startUserDataRestore bool) {
 	if err != nil {
 		t.Fatalf("BuildInventory: %v", err)
 	}
-	plan, err := eng.BuildPlan(inv, now)
-	if err != nil {
-		t.Fatalf("BuildPlan: %v", err)
-	}
+	plan := eng.BuildPlan(inv, now)
 	if len(plan.Entries) != 1 {
 		t.Fatalf("test setup: plan entries = %d, want 1", len(plan.Entries))
 	}

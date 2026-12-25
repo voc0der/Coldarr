@@ -195,6 +195,53 @@ func TestRefresh_DownloadFoldersFailClosed(t *testing.T) {
 	}
 }
 
+// TestRefresh_UnreadableDownloadFolderFailsTheScan: the download folder
+// walk is all-or-nothing too, wherever in it reading stops.
+func TestRefresh_UnreadableDownloadFolderFailsTheScan(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("running as root - permission bits don't restrict reads")
+	}
+	tests := []struct {
+		name    string
+		lock    string // the folder whose permissions are cut
+		mode    os.FileMode
+		wantErr string
+	}{
+		{name: "category folder above a download", lock: "movies", mode: 0o000, wantErr: "reading"},
+		{name: "leftover folder", lock: "Orphan", mode: 0o000, wantErr: "sizing"},
+		// Its entries can be listed, but not looked at.
+		{name: "loose file", lock: ".", mode: 0o400, wantErr: "sizing"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dl := t.TempDir()
+			mustMkdir(t, filepath.Join(dl, "movies", "Seeding"))
+			mustMkdir(t, filepath.Join(dl, "Orphan"))
+			mustWriteFile(t, filepath.Join(dl, "1-stray.mkv"), 5)
+			qb := newFakeQbit(t, qbitDownload{Hash: "a", Name: "Seeding", SavePath: filepath.Join(dl, "movies"), ContentPath: filepath.Join(dl, "movies", "Seeding")})
+			tiers := []model.Tier{{Name: "ssd", Domain: model.DomainDownloads, Role: model.RoleHot, Paths: []string{dl}}}
+
+			locked := filepath.Join(dl, tt.lock)
+			if err := os.Chmod(locked, tt.mode); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = os.Chmod(locked, 0o750) }) //nolint:gosec // restoring so t.TempDir() cleanup can remove it
+
+			s, err := Load(t.TempDir() + "/orphans.json")
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = s.Refresh(Sources{Qbit: qbit.NewClient(qb.URL, qbit.Auth{})}, tiers)
+			if err == nil || !strings.Contains(err.Error(), "scanning "+dl) || !strings.Contains(err.Error(), tt.wantErr) {
+				t.Fatalf("Refresh error = %v, want a scan failure containing %q", err, tt.wantErr)
+			}
+			if !s.Get().ScannedAt.IsZero() {
+				t.Error("a failed Refresh must not update the stored snapshot")
+			}
+		})
+	}
+}
+
 func deletableFixture(t *testing.T, allowDeletes bool) (*Store, *fakeQbit, []model.Tier, string) {
 	t.Helper()
 	dl := t.TempDir()
@@ -252,6 +299,27 @@ func TestDeleteDownload(t *testing.T) {
 	// A file deletes too.
 	if _, err := s.DeleteDownload(filepath.Join(dl, "stray.mkv")+"/", src, tiers); err != nil {
 		t.Errorf("deleting a loose file: %v", err)
+	}
+}
+
+// TestDeleteDownload_FailureKeepsTheOrphanListed: what couldn't be deleted
+// is still there, so it stays on the list.
+func TestDeleteDownload_FailureKeepsTheOrphanListed(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("running as root - permission bits don't restrict deletes")
+	}
+	s, qb, tiers, dl := deletableFixture(t, true)
+	if err := os.Chmod(dl, 0o500); err != nil { //nolint:gosec // directory perms, simulating a share that turned read-only since the scan
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dl, 0o750) }) //nolint:gosec // restoring so t.TempDir() cleanup can remove it
+
+	stray := filepath.Join(dl, "stray.mkv")
+	if _, err := s.DeleteDownload(stray, Sources{Qbit: qbit.NewClient(qb.URL, qbit.Auth{})}, tiers); err == nil || !strings.Contains(err.Error(), "deleting "+stray) {
+		t.Fatalf("DeleteDownload error = %v, want the failed delete reported", err)
+	}
+	if paths := candidatePaths(s.Get()); len(paths) != 2 {
+		t.Errorf("candidates after a failed delete = %v, want both still listed", paths)
 	}
 }
 

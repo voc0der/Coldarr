@@ -67,3 +67,37 @@ func TestDownloadLog_BadFiles(t *testing.T) {
 		t.Error("a log that can't be written should say so")
 	}
 }
+
+// TestDownloadLog_ReportsAFailedSave: the log is the only record of what
+// was removed from qBittorrent, so every way of failing to write it comes
+// back to the caller.
+func TestDownloadLog_ReportsAFailedSave(t *testing.T) {
+	tests := []struct {
+		name string
+		// breakSave runs after a successful load, so the failure is the
+		// save's own.
+		breakSave func(path string) error
+		at        time.Time
+		wantErr   string
+	}{
+		{name: "event cannot be encoded", breakSave: func(string) error { return nil }, at: time.Date(10000, 1, 1, 0, 0, 0, 0, time.UTC), wantErr: "encoding download history"},
+		{name: "directory cannot be created", breakSave: func(path string) error { return os.WriteFile(filepath.Dir(path), nil, 0o600) }, wantErr: "creating download history directory"},
+		{name: "temp file cannot be written", breakSave: func(path string) error { return os.MkdirAll(path+".tmp", 0o750) }, wantErr: "writing download history"},
+		{name: "file replaced by a directory", breakSave: func(path string) error { return os.MkdirAll(path, 0o750) }, wantErr: "saving download history"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "state", "downloads.json")
+			l, err := LoadDownloadLog(path)
+			if err != nil {
+				t.Fatalf("LoadDownloadLog: %v", err)
+			}
+			if err := tt.breakSave(path); err != nil {
+				t.Fatalf("breakSave: %v", err)
+			}
+			if err := l.Append(DownloadEvent{Action: DownloadMoved, At: tt.at}); err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+				t.Fatalf("Append error = %v, want one containing %q", err, tt.wantErr)
+			}
+		})
+	}
+}

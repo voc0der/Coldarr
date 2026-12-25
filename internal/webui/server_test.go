@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -190,6 +191,24 @@ func TestNew_RefusesUnreadableState(t *testing.T) {
 	})
 }
 
+// TestNew_RefusesAPageThatDoesntParse: a page with no usable template would
+// only be found out by someone opening it, so startup fails instead.
+func TestNew_RefusesAPageThatDoesntParse(t *testing.T) {
+	t.Setenv(passwordEnvVar, "pw")
+	names := pageNames
+	pageNames = append(slices.Clone(names), "no-such-page")
+	t.Cleanup(func() { pageNames = names })
+
+	dir := t.TempDir()
+	store, err := secrets.LoadOrCreate(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := New(filepath.Join(dir, "coldarr.yaml"), &config.Config{}, store); err == nil || !strings.Contains(err.Error(), `parsing templates for page "no-such-page"`) {
+		t.Fatalf("New = %v, want an error naming the page", err)
+	}
+}
+
 func TestLoadSchedulerState(t *testing.T) {
 	dir := t.TempDir()
 
@@ -241,6 +260,16 @@ func TestSchedulerState_FailedWriteKeepsTheRunInMemory(t *testing.T) {
 		if err := writeSchedulerState(path, map[string]taskRunState{taskRunPlan: {LastRan: now}}); err == nil {
 			t.Errorf("writeSchedulerState(%s) = nil, want the failed write reported", path)
 		}
+	}
+
+	// JSON has no way to write a year past 9999.
+	path := filepath.Join(t.TempDir(), "coldarr-scheduler.json")
+	unencodable := map[string]taskRunState{taskRunPlan: {LastRan: time.Date(10000, 1, 1, 0, 0, 0, 0, time.UTC)}}
+	if err := writeSchedulerState(path, unencodable); err == nil || !strings.Contains(err.Error(), "encoding scheduler state") {
+		t.Errorf("writeSchedulerState(year 10000) = %v, want the encoding error", err)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Errorf("state that couldn't be encoded left a file behind: %v", err)
 	}
 }
 

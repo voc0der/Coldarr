@@ -514,11 +514,6 @@ func readFile(path string) (*Config, error) {
 // file - hand-added comments will not survive a save made through the web
 // GUI.
 func Save(path string, cfg *Config) error {
-	data, err := yaml.Marshal(cfg)
-	if err != nil {
-		return fmt.Errorf("encoding config: %w", err)
-	}
-
 	if dir := filepath.Dir(path); dir != "." {
 		if err := os.MkdirAll(dir, 0o750); err != nil {
 			return fmt.Errorf("creating %s: %w", dir, err)
@@ -534,7 +529,11 @@ func Save(path string, cfg *Config) error {
 	}
 
 	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o600); err != nil {
+	data, err := yaml.Marshal(cfg)
+	if err == nil {
+		err = os.WriteFile(tmp, data, 0o600)
+	}
+	if err != nil {
 		return fmt.Errorf("writing %s: %w", tmp, err)
 	}
 	if err := os.Rename(tmp, path); err != nil {

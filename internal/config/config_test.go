@@ -380,6 +380,85 @@ func TestSave_ReportsUnwritableLocation(t *testing.T) {
 	}
 }
 
+// TestSave_ReportsAFailedStep: the config is backed up, written to a temp
+// file and renamed into place. Whichever step fails is named, and the
+// config already on disk is still the one that was there.
+func TestSave_ReportsAFailedStep(t *testing.T) {
+	const existing = "tiers: []\n"
+	tests := []struct {
+		name    string
+		block   string // suffix of the path a directory sits in the way of
+		wantErr string
+	}{
+		{name: "backup cannot be written", block: ".bak", wantErr: "backing up"},
+		{name: "temp file cannot be written", block: ".tmp", wantErr: "writing"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "coldarr.yaml")
+			if err := os.WriteFile(path, []byte(existing), 0o600); err != nil {
+				t.Fatalf("WriteFile: %v", err)
+			}
+			if err := os.Mkdir(path+tt.block, 0o750); err != nil {
+				t.Fatalf("Mkdir: %v", err)
+			}
+			if err := Save(path, &Config{}); err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+				t.Fatalf("Save error = %v, want one containing %q", err, tt.wantErr)
+			}
+			if got, err := os.ReadFile(path); err != nil || string(got) != existing {
+				t.Errorf("config after a failed save = %q, %v; want it unchanged", got, err)
+			}
+		})
+	}
+
+	t.Run("existing file cannot be read", func(t *testing.T) {
+		// A directory where the file should be: there's no previous config
+		// to back up, but nor is it safe to carry on as if this were a
+		// first save.
+		if err := Save(t.TempDir(), &Config{}); err == nil || !strings.Contains(err.Error(), "to back it up") {
+			t.Fatalf("Save error = %v, want a refusal to save over what can't be read", err)
+		}
+	})
+
+	t.Run("temp file cannot be renamed", func(t *testing.T) {
+		// An empty path has a temp file (".tmp") but nothing to rename it
+		// onto.
+		t.Chdir(t.TempDir())
+		if err := Save("", &Config{}); err == nil || !strings.Contains(err.Error(), "saving") {
+			t.Fatalf("Save error = %v, want a rename error", err)
+		}
+	})
+}
+
+// TestSave_WorksFromADeletedWorkingDirectory: the absolute path is only
+// for the log line. When the working directory is gone it can't be worked
+// out, and the save - which reached the file all the same - still counts.
+func TestSave_WorksFromADeletedWorkingDirectory(t *testing.T) {
+	parent := t.TempDir()
+	cwd := filepath.Join(parent, "cwd")
+	if err := os.Mkdir(cwd, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	// PWD would let filepath.Abs answer from the environment.
+	t.Chdir(cwd)
+	t.Setenv("PWD", "")
+	if err := os.Remove(cwd); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := filepath.Abs("coldarr.yaml"); err == nil {
+		t.Skip("this platform resolves a deleted working directory")
+	}
+
+	// Nothing can be created in a deleted directory, but its parent is
+	// still reachable from it.
+	if err := Save(filepath.Join("..", "coldarr.yaml"), &Config{}); err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(parent, "coldarr.yaml")); err != nil {
+		t.Errorf("the config wasn't saved: %v", err)
+	}
+}
+
 func TestValidateTiers_StructuralErrors(t *testing.T) {
 	hot := model.Tier{Name: "hot", Role: model.RoleHot, Paths: []string{"/hot"}, Media: []model.MediaType{model.Movie}}
 	cold := model.Tier{Name: "cold", Role: model.RoleCold, Paths: []string{"/cold"}, Media: []model.MediaType{model.Movie}, MaxUsedPercent: 95, TargetUsedPercent: 90}
@@ -660,7 +739,7 @@ func TestLoad_RejectsInvalidTorrents(t *testing.T) {
 
 // TestValidateScheduler_NamesTheBrokenTask: a scheduler error has to say
 // which task's schedule is wrong, or an operator editing coldarr.yaml by
-// hand is left to guess among five near-identical blocks.
+// hand is left to guess among eight near-identical blocks.
 func TestValidateScheduler_NamesTheBrokenTask(t *testing.T) {
 	broken := scheduler.Schedule{Enabled: true, Unit: "fortnightly", Every: 1}
 	tests := []struct {
@@ -672,6 +751,9 @@ func TestValidateScheduler_NamesTheBrokenTask(t *testing.T) {
 		{"refresh_links", SchedulerConfig{RefreshLinks: broken}},
 		{"scan_cutoffs", SchedulerConfig{ScanCutoffs: broken}},
 		{"scan_orphans", SchedulerConfig{ScanOrphans: broken}},
+		{"run_torrent_plan", SchedulerConfig{RunTorrentPlan: broken}},
+		{"scan_trackers", SchedulerConfig{ScanTrackers: broken}},
+		{"expire_seeds", SchedulerConfig{ExpireSeeds: broken}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.task, func(t *testing.T) {

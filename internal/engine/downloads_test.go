@@ -1,12 +1,15 @@
 package engine
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
+	"log"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -350,6 +353,92 @@ func TestBuildDownloadsInventory_ImportCheckErrorsHoldTheDownload(t *testing.T) 
 	}
 }
 
+// TestBuildDownloadsInventory_UnsavedConfirmationStillCounts: remembering a
+// confirmed import only saves asking again. When it can't be written the
+// download is still ready to move, and the log says why it'll be re-asked.
+func TestBuildDownloadsInventory_UnsavedConfirmationStillCounts(t *testing.T) {
+	f := newDownloadsFixture(t, func(ssd, seed string) []qbitTorrent {
+		return []qbitTorrent{finished("aaa", "Movie", "movies", ssd, 7*24*time.Hour)}
+	})
+	mkContent(t, filepath.Join(f.ssd, "Movie"))
+	f.radarr.imported["AAA"] = true
+	mkContent(t, f.importCachePath+".tmp") // in the way of every save
+
+	var out bytes.Buffer
+	log.SetOutput(&out)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	inv, err := f.engine.BuildDownloadsInventory(time.Now(), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d := stateOf(t, inv, "aaa"); d.State != torrents.Ready {
+		t.Errorf("aaa = %s (%s), want ready", d.State, d.Reason)
+	}
+	if !strings.Contains(out.String(), "remembering confirmed imports failed") {
+		t.Errorf("log = %q, want the failed save mentioned", out.String())
+	}
+}
+
+// TestImported_NoAppToAsk: an app that isn't there can't have confirmed
+// anything.
+func TestImported_NoAppToAsk(t *testing.T) {
+	for _, app := range []string{"radarr", "sonarr", "lidarr", "readarr"} {
+		imported, err := (&Engine{}).imported(torrents.ImportKey{App: app, Hash: "AAA"})
+		if imported || err == nil || !strings.Contains(err.Error(), app+" isn't connected") {
+			t.Errorf("imported(%s) = %v, %v; want an error", app, imported, err)
+		}
+	}
+}
+
+// TestBuildDownloadsInventory_DeadDriveIsNotAnUnseenMount: when the drive
+// itself fails its check, that's the problem to report. Every download on
+// it is missing, but suggesting its mount is wrong would send someone
+// looking in the wrong place.
+func TestBuildDownloadsInventory_DeadDriveIsNotAnUnseenMount(t *testing.T) {
+	f := newDownloadsFixture(t, func(ssd, seed string) []qbitTorrent {
+		return []qbitTorrent{finished("aaa", "Ghost", "seed", seed, time.Hour)}
+	})
+	if err := os.Remove(f.seed); err != nil {
+		t.Fatal(err)
+	}
+	inv, err := f.engine.BuildDownloadsInventory(time.Now(), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if inv.PathStatus[f.seed].Err == nil {
+		t.Fatal("the missing drive should fail its path check")
+	}
+	if len(inv.Unseen) != 0 || len(inv.Warnings) != 0 {
+		t.Errorf("Unseen = %v, warnings = %v; want neither", inv.Unseen, inv.Warnings)
+	}
+}
+
+// TestBuildDownloadsInventory_UncheckableContentIsHeld: not being able to
+// look for a download's files isn't the same as them being missing, so the
+// download waits with the actual error as its reason.
+func TestBuildDownloadsInventory_UncheckableContentIsHeld(t *testing.T) {
+	f := newDownloadsFixture(t, func(ssd, seed string) []qbitTorrent {
+		d := finished("aaa", "Movie", "manual", ssd, 7*24*time.Hour)
+		d.ContentPath = filepath.Join(ssd, "file", "Movie")
+		return []qbitTorrent{d}
+	})
+	// A file where a folder should be: looking beneath it is an error
+	// other than "doesn't exist".
+	if err := os.WriteFile(filepath.Join(f.ssd, "file"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	inv, err := f.engine.BuildDownloadsInventory(time.Now(), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d := stateOf(t, inv, "aaa"); d.State != torrents.Held || !strings.HasPrefix(d.Reason, "checking "+filepath.Join(f.ssd, "file", "Movie")) {
+		t.Errorf("aaa = %s (%s), want held with the failed check", d.State, d.Reason)
+	}
+	if len(inv.Unseen) != 0 {
+		t.Errorf("Unseen = %v, want a failed look not counted as an unseen mount", inv.Unseen)
+	}
+}
+
 // TestBuildDownloadsInventory_UnseenMount: finished downloads qBittorrent
 // lists on a path Coldarr can't see at all point to a drive mounted
 // somewhere else in Coldarr - the path is marked, and a warning says so.
@@ -429,6 +518,44 @@ func TestTorrentMovesInFlight(t *testing.T) {
 	}
 }
 
+// TestMovesInFlight_EitherAppIsEnough: both apps' moves are reported
+// together, and not being able to ask Radarr refuses just as qBittorrent
+// being unreachable does.
+func TestMovesInFlight_EitherAppIsEnough(t *testing.T) {
+	qb := fakeQbitServer(t, func() []qbitTorrent { return []qbitTorrent{{Hash: "a", Name: "Album", State: "moving"}} })
+	e := &Engine{
+		Cfg:    &config.Config{Tiers: []model.Tier{{Name: "seed", Domain: model.DomainDownloads, Role: model.RoleCold, Paths: []string{"/seed"}}}},
+		Qbit:   qbit.NewClient(qb.URL, qbit.Auth{}),
+		Radarr: arrapi.NewRadarrClient(commandServer(t, `[{"id": 1, "name": "MoveMovie", "status": "started"}]`).URL, "key"),
+	}
+	busy, detail, err := e.MovesInFlight()
+	if err != nil || !busy || !strings.Contains(detail, "Radarr is still executing 1 move command(s)") || !strings.Contains(detail, "qBittorrent is still moving") {
+		t.Errorf("MovesInFlight = %v, %q, %v; want both apps' moves", busy, detail, err)
+	}
+
+	e.Radarr = arrapi.NewRadarrClient(commandServer(t, "").URL, "key")
+	if _, _, err := e.MovesInFlight(); err == nil || !strings.Contains(err.Error(), "checking radarr") {
+		t.Errorf("MovesInFlight with Radarr failing = %v, want its error", err)
+	}
+}
+
+// TestReservations_FolderNotCreatedYet: a download headed for a folder
+// qBittorrent hasn't made yet is counted against the disk of the tier it's
+// going to - and so against every other tier path on that disk.
+func TestReservations_FolderNotCreatedYet(t *testing.T) {
+	status := map[string]PathStatus{
+		"/downloads":       {Path: "/downloads", DeviceID: 7, DeviceIDKnown: true},
+		"/media":           {Path: "/media", DeviceID: 7, DeviceIDKnown: true},
+		"/downloads/other": {Path: "/downloads/other", DeviceID: 8, DeviceIDKnown: true},
+	}
+	got := reservations([]qbit.Torrent{
+		{Name: "Queued", State: "queuedDL", SavePath: "/downloads/new", ContentPath: "/downloads/new/Queued", AmountLeft: 40},
+	}, status)
+	if got["/downloads"] != 40 || got["/media"] != 40 || len(got) != 2 {
+		t.Errorf("reservations = %v, want 40 on both paths of the download drive's disk", got)
+	}
+}
+
 func TestReservations(t *testing.T) {
 	root := t.TempDir()
 	ssd := filepath.Join(root, "downloads")
@@ -496,10 +623,7 @@ func TestBuildInventory_ReservesSpaceForDownloadsInProgress(t *testing.T) {
 	if inv.Reserved[hotDir] != 2<<30 {
 		t.Fatalf("Reserved = %v, want 2 GiB on %s", inv.Reserved, hotDir)
 	}
-	plan, err := e.BuildPlan(inv, now)
-	if err != nil {
-		t.Fatal(err)
-	}
+	plan := e.BuildPlan(inv, now)
 	if len(plan.Warnings) != 1 || !strings.Contains(plan.Warnings[0], "2.0 GB is held back on "+hotDir) {
 		t.Errorf("plan warnings = %v, want the reservation explained", plan.Warnings)
 	}
@@ -520,13 +644,14 @@ func TestBuildInventory_ReservesSpaceForDownloadsInProgress(t *testing.T) {
 // TestWedged: seed storage counts as wedged only when what Coldarr doesn't
 // manage fills it past its max on its own.
 func TestWedged(t *testing.T) {
-	seedTier := model.Tier{Name: "seed", Domain: model.DomainDownloads, Role: model.RoleCold, Paths: []string{"/seed", "/seed2", "/dead"}, MaxUsedPercent: 90}
+	seedTier := model.Tier{Name: "seed", Domain: model.DomainDownloads, Role: model.RoleCold, Paths: []string{"/seed", "/seed2", "/seed3", "/dead"}, MaxUsedPercent: 90}
 	inv := &DownloadsInventory{
 		Tiers: []model.Tier{{Name: "ssd", Domain: model.DomainDownloads, Role: model.RoleHot, Paths: []string{"/downloads"}}, seedTier},
 		PathStatus: map[string]PathStatus{
 			"/downloads": {Usage: diskusage.Usage{UsedBytes: 99, FreeBytes: 1}},
 			"/seed":      {Usage: diskusage.Usage{UsedBytes: 95, FreeBytes: 5}},
 			"/seed2":     {Usage: diskusage.Usage{UsedBytes: 95, FreeBytes: 5}},
+			"/seed3":     {Usage: diskusage.Usage{UsedBytes: 95, FreeBytes: 5}},
 			"/dead":      {Err: os.ErrNotExist},
 		},
 		Downloads: []*torrents.Download{
@@ -534,6 +659,10 @@ func TestWedged(t *testing.T) {
 			{Torrent: qbit.Torrent{Size: 50}, TierPath: "/seed", State: torrents.Parked},
 			// /seed2: only an ignored download, which can't be counted on.
 			{Torrent: qbit.Torrent{Size: 50}, TierPath: "/seed2", State: torrents.Ignored},
+			// /seed3: cross-seeds count their shared files twice, coming to
+			// more than the drive holds. All of it is Coldarr's.
+			{Torrent: qbit.Torrent{Size: 60}, TierPath: "/seed3", State: torrents.Parked},
+			{Torrent: qbit.Torrent{Size: 60}, TierPath: "/seed3", State: torrents.Parked},
 		},
 	}
 	got := inv.Wedged()
@@ -579,6 +708,43 @@ func TestDownloadsFS(t *testing.T) {
 	}
 	if _, err := fs.Size(filepath.Join(root, "Nope")); err == nil {
 		t.Error("sizing a missing path is an error")
+	}
+}
+
+// TestDownloadsFS_ErrorsAreNotAnswers: a check that fails partway can't
+// report a file missing, a size, or the absence of hard links.
+func TestDownloadsFS_ErrorsAreNotAnswers(t *testing.T) {
+	root := t.TempDir()
+	file := filepath.Join(root, "file")
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fs := downloadsFS{}
+	if _, err := fs.Exists(filepath.Join(file, "beneath")); err == nil {
+		t.Error("Exists beneath a file should be an error, not a plain no")
+	}
+	if _, err := fs.HasHardLinks(filepath.Join(root, "Nope")); err == nil {
+		t.Error("HasHardLinks of a missing path should be an error, not a plain no")
+	}
+
+	if os.Geteuid() == 0 {
+		t.Skip("running as root - permission bits don't restrict reads")
+	}
+	// A folder whose files can be listed, but not looked at.
+	album := filepath.Join(root, "Album")
+	mkContent(t, album)
+	if err := os.WriteFile(filepath.Join(album, "a.flac"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(album, 0o400); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(album, 0o750) }) //nolint:gosec // restoring so t.TempDir() cleanup can remove it
+	if n, err := fs.Size(album); err == nil {
+		t.Errorf("Size = %d, want an error", n)
+	}
+	if linked, err := fs.HasHardLinks(album); err == nil {
+		t.Errorf("HasHardLinks = %v, want an error", linked)
 	}
 }
 
@@ -726,5 +892,33 @@ func TestPlanRemovals_Engine(t *testing.T) {
 	// With removal planning failing, moves go ahead as if it were off.
 	if moves := f.engine.BuildDownloadsPlan(inv); len(moves.Entries) != 2 {
 		t.Errorf("moves with removal planning failing = %+v, want both moved", moves.Entries)
+	}
+}
+
+// TestLibraryPaths_EveryApp: the removal guard checks downloads against
+// every folder Radarr, Sonarr and Lidarr manage, and an item with no folder
+// yet has nothing to protect.
+func TestLibraryPaths_EveryApp(t *testing.T) {
+	library := func(path, body string) string {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != path {
+				t.Errorf("unexpected path %s, want %s", r.URL.Path, path)
+			}
+			_, _ = w.Write([]byte(body))
+		}))
+		t.Cleanup(srv.Close)
+		return srv.URL
+	}
+	e := &Engine{
+		Radarr: arrapi.NewRadarrClient(library("/api/v3/movie", `[{"id": 1, "path": "/media/Movie A"}, {"id": 2}]`), "key"),
+		Sonarr: arrapi.NewSonarrClient(library("/api/v3/series", `[{"id": 1, "path": "/media/Show A"}]`), "key"),
+		Lidarr: arrapi.NewLidarrClient(library("/api/v1/artist", `[{"path": "/music/Artist A"}]`), "key"),
+	}
+	paths, err := e.libraryPaths()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"/media/Movie A", "/media/Show A", "/music/Artist A"}; !slices.Equal(paths, want) {
+		t.Errorf("libraryPaths = %v, want %v", paths, want)
 	}
 }

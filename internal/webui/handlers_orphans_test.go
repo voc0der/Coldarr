@@ -201,3 +201,28 @@ func TestScheduledOrphanScan_AlertsOnDownloadLeftovers(t *testing.T) {
 		t.Fatalf("notifications = %+v, want a warning summary and the leftover itself", got)
 	}
 }
+
+// TestOrphanDelete_UnreadableHistoryDeletesNothing: a delete is checked
+// against what Coldarr manages right now, so without that it's refused.
+func TestOrphanDelete_UnreadableHistoryDeletesNothing(t *testing.T) {
+	srv := newDownloadsTestServer(t)
+	srv.cfg.Tiers[0].AllowDeletes = true
+	leftover := filepath.Join(srv.ssd, "Leftover")
+	if err := os.MkdirAll(leftover, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := srv.scanOrphansNow(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(srv.cfg.History.Path, []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	rec := serveForm(srv.handleOrphanDelete, "/settings/orphans/delete", url.Values{"path": {leftover}})
+	if !strings.Contains(rec.Body.String(), "parsing history") {
+		t.Errorf("expected the history error shown:\n%s", rec.Body.String())
+	}
+	if _, err := os.Stat(leftover); err != nil {
+		t.Errorf("the folder should still be there: %v", err)
+	}
+}

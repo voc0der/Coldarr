@@ -1,6 +1,8 @@
 package webui
 
 import (
+	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -88,6 +90,41 @@ func TestDashboard_ReportsEachTierPathAndLibraryCounts(t *testing.T) {
 	}
 	if strings.Count(body, "connected") != 1 || strings.Count(body, "not configured") != 2 {
 		t.Errorf("expected Radarr connected and Sonarr/Jellyfin not configured:\n%s", body)
+	}
+}
+
+// TestDashboard_CountsEachDecision: every library item lands in exactly one
+// of the dashboard's counts, by what the policy makes of it.
+func TestDashboard_CountsEachDecision(t *testing.T) {
+	dir, hotDir, coldDir := testTierDirs(t)
+	radarr := radarrWith(t, newFakeRadarr(t, hotDir), map[string]http.HandlerFunc{
+		"GET /api/v3/movie": func(w http.ResponseWriter, r *http.Request) {
+			movie := func(id int, title string, hasFile bool, tags ...int) map[string]any {
+				return map[string]any{
+					"id": id, "title": title, "path": filepath.Join(hotDir, title), "rootFolderPath": hotDir, "qualityProfileId": 1,
+					"monitored": true, "hasFile": hasFile, "added": "2020-01-01T00:00:00Z", "tags": append([]int{}, tags...), "sizeOnDisk": 5_000_000,
+				}
+			}
+			_ = json.NewEncoder(w).Encode([]map[string]any{
+				movie(1, "Old", true),
+				movie(2, "Not Downloaded", false),
+				movie(3, "Pinned", true, 7), movie(4, "Pinned Too", true, 7), movie(5, "Also Pinned", true, 7),
+			})
+		},
+		"GET /api/v3/tag": func(w http.ResponseWriter, r *http.Request) {
+			_, _ = w.Write([]byte(`[{"id": 7, "label": "keep"}]`))
+		},
+	})
+	srv := newTestServer(t, dir, hotDir, coldDir, radarr.URL, "", false)
+	srv.cfg.Policy.NeverMoveTags = []string{"keep"}
+
+	rec := httptest.NewRecorder()
+	srv.handleDashboard(rec, httptest.NewRequest(http.MethodGet, "/", nil))
+	body := rec.Body.String()
+	for label, want := range map[string]int{"library items": 5, "protected": 3, "hot": 1, "cold candidates": 1} {
+		if !strings.Contains(body, fmt.Sprintf(`<div class="value">%d</div><div class="label">%s</div>`, want, label)) {
+			t.Errorf("want %d %s:\n%s", want, label, body)
+		}
 	}
 }
 

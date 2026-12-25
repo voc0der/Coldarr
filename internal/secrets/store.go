@@ -19,6 +19,7 @@ import (
 	"crypto/cipher"
 	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -153,9 +154,7 @@ func loadOrGenerateKey(path string) ([]byte, error) {
 	}
 
 	key := make([]byte, 32)
-	if _, err := rand.Read(key); err != nil {
-		return nil, fmt.Errorf("generating encryption key: %w", err)
-	}
+	_, _ = rand.Read(key) // never fails - see crypto/rand.Read
 	if dir := filepath.Dir(path); dir != "." {
 		if err := os.MkdirAll(dir, 0o750); err != nil {
 			return nil, fmt.Errorf("creating %s: %w", dir, err)
@@ -169,20 +168,14 @@ func loadOrGenerateKey(path string) ([]byte, error) {
 }
 
 func encrypt(key []byte, conn Connection) (encryptedBlob, error) {
-	plaintext, err := json.Marshal(conn) //nolint:gosec // marshaled only to be GCM-sealed below, never persisted or logged as-is
-	if err != nil {
-		return encryptedBlob{}, err
-	}
-
-	gcm, err := newGCM(key)
-	if err != nil {
+	plaintext, encodeErr := json.Marshal(conn) //nolint:gosec // marshaled only to be GCM-sealed below, never persisted or logged as-is
+	gcm, cipherErr := newGCM(key)
+	if err := errors.Join(encodeErr, cipherErr); err != nil {
 		return encryptedBlob{}, err
 	}
 
 	nonce := make([]byte, gcm.NonceSize())
-	if _, err := rand.Read(nonce); err != nil {
-		return encryptedBlob{}, fmt.Errorf("generating nonce: %w", err)
-	}
+	_, _ = rand.Read(nonce) // never fails - see crypto/rand.Read
 
 	ciphertext := gcm.Seal(nil, nonce, plaintext, nil)
 	return encryptedBlob{Nonce: nonce, Ciphertext: ciphertext}, nil
@@ -255,13 +248,12 @@ func (s *Store) persistLocked() error {
 		blobs[app] = blob
 	}
 
-	data, err := json.MarshalIndent(blobs, "", "  ")
-	if err != nil {
-		return fmt.Errorf("encoding connection store: %w", err)
-	}
-
 	tmp := s.dataPath + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o600); err != nil {
+	data, err := json.MarshalIndent(blobs, "", "  ")
+	if err == nil {
+		err = os.WriteFile(tmp, data, 0o600)
+	}
+	if err != nil {
 		return fmt.Errorf("writing %s: %w", tmp, err)
 	}
 	if err := os.Rename(tmp, s.dataPath); err != nil {

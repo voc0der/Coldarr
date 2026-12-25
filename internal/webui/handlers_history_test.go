@@ -163,6 +163,9 @@ func TestHistoryPage_PaginatesNewestFirst(t *testing.T) {
 	if clamped := srv.buildHistoryData(99); clamped.Page != 2 || len(clamped.Rows) != 5 {
 		t.Errorf("page 99 = page %d with %d rows, want it clamped to the last page", clamped.Page, len(clamped.Rows))
 	}
+	if clamped := srv.buildHistoryData(0); clamped.Page != 1 || len(clamped.Rows) != historyPageSize {
+		t.Errorf("page 0 = page %d with %d rows, want it clamped to the first page", clamped.Page, len(clamped.Rows))
+	}
 	for raw, want := range map[string]int{"": 1, "abc": 1, "0": 1, "-3": 1, "2": 2} {
 		if got := parsePage(raw); got != want {
 			t.Errorf("parsePage(%q) = %d, want %d", raw, got, want)

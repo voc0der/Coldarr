@@ -642,10 +642,7 @@ func planScaleFleet(t *testing.T, drives []scaleDrive) (scaleLibrary, Input, *Pl
 	}
 
 	started := time.Now()
-	plan, err := Build(in)
-	if err != nil {
-		t.Fatalf("Build: %v", err)
-	}
+	plan := Build(in)
 	t.Logf("planned %d moves over %d items / %.0f TB in %s", len(plan.Entries), len(lib.items), float64(scaleCapacity(drives))/tib, time.Since(started).Round(time.Millisecond))
 
 	return lib, in, plan

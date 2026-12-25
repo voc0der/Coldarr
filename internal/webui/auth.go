@@ -248,10 +248,7 @@ func (s *Server) handlePasswordLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	s.signIns.forget(client)
 
-	if err := s.createAuthSession(w, r, effectiveOIDCConfig{}, "admin", "", nil); err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
+	s.createAuthSession(w, r, effectiveOIDCConfig{}, "admin", "", nil)
 	log.Printf("auth: signed in with the password from %s", clientAddr(r))
 	// cleanReturnTo rejects foreign origins; FuzzReturnTo checks the emitted Location.
 	// codeql[go/unvalidated-url-redirection]
@@ -276,16 +273,7 @@ func (s *Server) handleOIDCLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	_ = provider
 
-	state, err := randomURLToken()
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-	nonce, err := randomURLToken()
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
+	state, nonce := randomURLToken(), randomURLToken()
 	verifier := oauth2.GenerateVerifier()
 	// The state only proves a callback answers a login Coldarr started; the
 	// browser cookie proves it's this browser's. Without it, a callback for a
@@ -293,10 +281,7 @@ func (s *Server) handleOIDCLogin(w http.ResponseWriter, r *http.Request) {
 	// it in as them. Logins started together in several tabs share it.
 	browser := oidcBrowser(r)
 	if browser == "" {
-		if browser, err = randomURLToken(); err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
-			return
-		}
+		browser = randomURLToken()
 	}
 
 	s.storeOIDCState(state, oidcLoginState{
@@ -399,10 +384,7 @@ func (s *Server) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := s.createAuthSession(w, r, cfg, identity.UserName, identity.Email, identity.Groups); err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
+	s.createAuthSession(w, r, cfg, identity.UserName, identity.Email, identity.Groups)
 	// cleanReturnTo rejects foreign origins; FuzzReturnTo checks the emitted Location.
 	// nosemgrep: go.lang.security.injection.open-redirect.open-redirect
 	http.Redirect(w, r, cleanReturnTo(state.ReturnTo), http.StatusFound)
@@ -594,11 +576,8 @@ func (s *Server) currentAuthSession(r *http.Request) bool {
 	return true
 }
 
-func (s *Server) createAuthSession(w http.ResponseWriter, r *http.Request, cfg effectiveOIDCConfig, userName, email string, groups []string) error {
-	id, err := randomURLToken()
-	if err != nil {
-		return err
-	}
+func (s *Server) createAuthSession(w http.ResponseWriter, r *http.Request, cfg effectiveOIDCConfig, userName, email string, groups []string) {
+	id := randomURLToken()
 	expires := time.Now().Add(authSessionTTL)
 
 	s.authMu.Lock()
@@ -623,7 +602,6 @@ func (s *Server) createAuthSession(w http.ResponseWriter, r *http.Request, cfg e
 		SameSite: http.SameSiteLaxMode,
 		Secure:   requestIsHTTPS(r, cfg),
 	})
-	return nil
 }
 
 // storeOIDCState keeps a login in flight until its callback. Anyone can
@@ -720,9 +698,7 @@ func resolvePassword() (password string, generated bool, err error) {
 	}
 
 	b := make([]byte, generatedPasswordBytes)
-	if _, err := rand.Read(b); err != nil {
-		return "", false, fmt.Errorf("generating a random password: %w", err)
-	}
+	_, _ = rand.Read(b) // never fails - see crypto/rand.Read
 	return hex.EncodeToString(b), true, nil
 }
 
@@ -744,12 +720,10 @@ func logGeneratedPassword(password string) {
 // OIDC login's state and nonce, and its browser cookie.
 const urlTokenBytes = 32
 
-func randomURLToken() (string, error) {
+func randomURLToken() string {
 	b := make([]byte, urlTokenBytes)
-	if _, err := rand.Read(b); err != nil {
-		return "", fmt.Errorf("generating random token: %w", err)
-	}
-	return base64.RawURLEncoding.EncodeToString(b), nil
+	_, _ = rand.Read(b) // never fails - see crypto/rand.Read
+	return base64.RawURLEncoding.EncodeToString(b)
 }
 
 func cleanReturnTo(raw string) string {

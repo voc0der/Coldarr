@@ -2,6 +2,7 @@ package torrents
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -188,6 +189,80 @@ func TestClassify_ImportChecksRoundTrip(t *testing.T) {
 	for _, d := range second {
 		if d.State != Ready {
 			t.Errorf("%s = %s (%s), want ready once imported", d.Name, d.State, d.Reason)
+		}
+	}
+}
+
+// TestImportChecksNeeded_StableOrder: checks come out by app, then hash,
+// whatever order the downloads were in.
+func TestImportChecksNeeded_StableOrder(t *testing.T) {
+	keys := ImportChecksNeeded(Classify(input(
+		settled("ccc", "A Show", "tv"), settled("bbb", "B Movie", "movies"), settled("aaa", "C Movie", "movies"),
+	)))
+	want := []ImportKey{{App: "radarr", Hash: "AAA"}, {App: "radarr", Hash: "BBB"}, {App: "sonarr", Hash: "CCC"}}
+	if !slices.Equal(keys, want) {
+		t.Errorf("ImportChecksNeeded = %v, want %v", keys, want)
+	}
+}
+
+// TestClassify_DoneSeedingChecksImportsOnce: a download that's done seeding
+// is a removal candidate even before it has settled, so its imports are
+// checked then - and one that's also due to move isn't checked twice.
+func TestClassify_DoneSeedingChecksImportsOnce(t *testing.T) {
+	justFinished := settled("a", "Movie A", "movies")
+	justFinished.CompletedOn = now.Add(-2 * 24 * time.Hour) // settles after 3
+	in := input(justFinished, settled("b", "Movie B", "movies"))
+	noGrace := 0
+	in.Config.Seeding = config.SeedingConfig{MinSeedDays: 1, GraceDays: &noGrace}
+	in.Trackers = trackerMap{"a": {"other.net"}, "b": {"other.net"}}
+
+	got := Classify(in)
+	if d := byHash(t, got, "a"); d.State != Waiting || !d.Seeding.Met || d.ImportsConfirmed {
+		t.Errorf("a = %s, met %v, confirmed %v; want waiting, done seeding, its import unconfirmed", d.State, d.Seeding.Met, d.ImportsConfirmed)
+	}
+	if d := byHash(t, got, "b"); d.State != Held || len(d.pendingImports) != 1 || !strings.Contains(d.Reason, "not yet checked whether Radarr") {
+		t.Errorf("b = %s (%s) with %d checks pending, want held on a single one", d.State, d.Reason, len(d.pendingImports))
+	}
+	if keys := ImportChecksNeeded(got); len(keys) != 2 {
+		t.Errorf("ImportChecksNeeded = %v, want one check each", keys)
+	}
+
+	in.Imports[ImportKey{App: "radarr", Hash: "A"}] = ImportResult{Imported: true}
+	if d := byHash(t, Classify(in), "a"); !d.ImportsConfirmed {
+		t.Error("a's confirmed import should clear it for removal while it's still settling")
+	}
+}
+
+// TestClassify_NamesTheAppThatIsntConnected: an app is named the way its
+// users know it; one Coldarr has no name for is named as configured.
+func TestClassify_NamesTheAppThatIsntConnected(t *testing.T) {
+	in := input(settled("a", "Album", "music"), settled("b", "Book", "books"))
+	in.Config.Labels = append(in.Config.Labels,
+		config.LabelRule{Label: "music", Action: config.LabelMove, ImportedBy: "lidarr"},
+		config.LabelRule{Label: "books", Action: config.LabelMove, ImportedBy: "readarr"},
+	)
+	got := Classify(in)
+	for hash, want := range map[string]string{"a": "Lidarr isn't connected", "b": "readarr isn't connected"} {
+		if d := byHash(t, got, hash); d.State != Held || !strings.HasPrefix(d.Reason, want) {
+			t.Errorf("%s = %s (%s), want held because %s", hash, d.State, d.Reason, want)
+		}
+	}
+}
+
+func TestDescribe(t *testing.T) {
+	tests := []struct {
+		d    Download
+		want string
+	}{
+		{Download{State: Ignored, Reason: "no category or tag"}, "left alone (no category or tag)"},
+		{Download{State: Waiting}, "still settling"},
+		{Download{State: Parked}, "already on seed storage"},
+		{Download{State: Held, Reason: "Radarr hasn't imported it yet"}, "Radarr hasn't imported it yet"},
+		{Download{State: Ready}, string(Ready)},
+	}
+	for _, tt := range tests {
+		if got := describe(&tt.d); got != tt.want {
+			t.Errorf("describe(%s) = %q, want %q", tt.d.State, got, tt.want)
 		}
 	}
 }

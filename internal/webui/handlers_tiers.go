@@ -51,9 +51,7 @@ func (s *Server) tierListRows() []tierListRow {
 	for _, t := range cfg.Tiers {
 		for _, p := range t.Paths {
 			e := entry{tierName: t.Name, status: tierPathStatus{Path: p}}
-			if err := diskusage.CheckPath(p, t.RequireMount); err != nil {
-				e.status.Err = err.Error()
-			} else if u, err := diskusage.Stat(p); err != nil {
+			if u, err := diskusage.CheckedStat(p, t.RequireMount); err != nil {
 				e.status.Err = err.Error()
 			} else {
 				e.status.Available = true

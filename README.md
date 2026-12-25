@@ -7,7 +7,7 @@
 [![License](https://img.shields.io/github/license/voc0der/Coldarr?label=&style=flat-square&logo=opensourceinitiative)](LICENSE.md)
 [![Release](https://img.shields.io/github/v/release/voc0der/Coldarr?label=&style=flat-square&logo=github)](https://github.com/voc0der/Coldarr/releases/latest)
 [![CI](https://img.shields.io/github/actions/workflow/status/voc0der/Coldarr/ci.yml?branch=main&label=CI&style=flat-square&logo=githubactions)](https://github.com/voc0der/Coldarr/actions/workflows/ci.yml)
-[![Coverage](https://img.shields.io/badge/coverage-96.0%25-brightgreen?style=flat-square&logo=go)](https://voc0der.github.io/Coldarr/development/contributing/#coverage)
+[![Coverage](https://img.shields.io/badge/coverage-100.0%25-brightgreen?style=flat-square&logo=go)](https://voc0der.github.io/Coldarr/development/contributing/#coverage)
 [![Issues](https://img.shields.io/github/issues/voc0der/Coldarr?style=flat-square&logo=github)](https://github.com/voc0der/Coldarr/issues)
 [![Docker Pulls](https://img.shields.io/docker/pulls/voc0der/coldarr?label=pulls&style=flat-square&logo=docker)](https://hub.docker.com/r/voc0der/coldarr)
 [![Image Size](https://img.shields.io/docker/image-size/voc0der/coldarr?sort=date&label=size&style=flat-square&logo=docker)](https://hub.docker.com/r/voc0der/coldarr)

@@ -3,6 +3,7 @@ package main
 import (
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -100,6 +101,38 @@ func TestConnectionsCommands_RejectBadInput(t *testing.T) {
 	}
 }
 
+// TestConnectionsCommands_StoreFailures: a connection store that can't be
+// opened or written fails the command. "saved" is only ever printed once it
+// has been.
+func TestConnectionsCommands_StoreFailures(t *testing.T) {
+	dir := t.TempDir()
+	run := func(args ...string) (string, error) {
+		t.Helper()
+		return runColdarr(t, append([]string{"--config", filepath.Join(dir, "coldarr.yaml"), "connections"}, args...)...)
+	}
+	set := []string{"set", "radarr", "--url", "http://radarr:7878", "--api-key", "k"}
+	if _, err := run(set...); err != nil {
+		t.Fatal(err)
+	}
+
+	// Readable, but a directory is in the way of every save.
+	if err := os.Mkdir(filepath.Join(dir, "connections.enc.json.tmp"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{set, {"delete", "radarr"}} {
+		if out, err := run(args...); err == nil || !strings.Contains(err.Error(), "writing") || out != "" {
+			t.Errorf("connections %s with the store unwritable = %q, %v; want only an error", args[0], out, err)
+		}
+	}
+
+	breakConnectionStore(t, dir)
+	for _, args := range [][]string{{"list"}, set, {"test", "radarr"}, {"delete", "radarr"}} {
+		if out, err := run(args...); err == nil || !strings.Contains(err.Error(), "reading encryption key") || out != "" {
+			t.Errorf("connections %s with the store unreadable = %q, %v; want only an error", args[0], out, err)
+		}
+	}
+}
+
 func TestMaskKey(t *testing.T) {
 	for key, want := range map[string]string{"": "(none)", "abc": "***", "abcd": "****", "abcdef123456": "********3456"} {
 		if got := maskKey(key); got != want {
@@ -156,5 +189,13 @@ func TestConnectionsSet_Qbittorrent(t *testing.T) {
 	}
 	if got, _ := store.Get("qbittorrent"); got.Username != "admin" || got.Password != "hunter2" {
 		t.Errorf("stored = %+v", got)
+	}
+
+	// A URL alone is enough when its WebUI skips authentication.
+	if _, err := runColdarr(t, "--config", cfgPath, "connections", "set", "qbittorrent", "--url", "http://qbittorrent:8080"); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := runColdarr(t, "--config", cfgPath, "connections", "list"); err != nil || !strings.Contains(out, "login: (none))") {
+		t.Errorf("list = %q, %v; want no login shown", out, err)
 	}
 }

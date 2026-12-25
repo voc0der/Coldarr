@@ -428,6 +428,28 @@ func TestClient_LibraryItemIDs_DedupsAcrossUsers(t *testing.T) {
 	}
 }
 
+// TestClient_ItemsWithoutAPathAreSkipped: Jellyfin lists some items (a
+// virtual or not-yet-scanned one) with no path. There's no folder to match
+// them to, and keyed by an empty one they'd all collide.
+func TestClient_ItemsWithoutAPathAreSkipped(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/Users" {
+			_, _ = w.Write([]byte(`[{"Id": "u1"}]`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"Items": [{"Id": "virtual-1", "Type": "Movie"}, {"Id": "series-1", "Path": "/hot/Show A", "Type": "Series"}]}`))
+	}))
+	defer srv.Close()
+	c := testClient(t, srv.URL)
+
+	if paths, err := c.FavoritePaths(); err != nil || len(paths) != 1 || !paths["/hot/Show A"] {
+		t.Errorf("FavoritePaths = %v, %v; want only the item with a path", paths, err)
+	}
+	if ids, err := c.LibraryItemIDs(); err != nil || len(ids) != 1 || ids["/hot/Show A"] != "series-1" {
+		t.Errorf("LibraryItemIDs = %v, %v; want only the item with a path", ids, err)
+	}
+}
+
 // TestClient_ReportMoved_SendsVacatedAndOccupiedPaths pins both halves of
 // the hint: the folder the item left, so the stale entry there gets
 // revalidated away, and the folder it now occupies.
@@ -607,6 +629,78 @@ func TestClient_SnapshotAddedDates_RecordsMoviesAndEpisodes(t *testing.T) {
 			filepath.Join("Season 01", "Show A - S01E02.mkv"): time.Date(2020, 1, 9, 3, 4, 5, 123456700, time.UTC),
 		},
 	})
+}
+
+// TestClient_SnapshotAddedDates_OneBadSeriesKeepsTheRest: a series whose
+// episodes can't be listed loses only its own dates. The error comes back
+// alongside everything that could be read.
+func TestClient_SnapshotAddedDates_OneBadSeriesKeepsTheRest(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch parent := r.URL.Query().Get("ParentId"); {
+		case r.URL.Path == "/Users":
+			_, _ = w.Write([]byte(`[{"Id": "u1"}]`))
+		case parent == "series-down":
+			http.Error(w, "boom", http.StatusInternalServerError)
+		case parent == "series-garbled":
+			_, _ = w.Write([]byte(`{"Items": {}}`))
+		case parent == "series-1":
+			// The second is an episode Jellyfin files under the series but
+			// keeps somewhere else: no part of what a move takes along.
+			_, _ = w.Write([]byte(`{"Items": [
+				{"Id": "ep-1", "Path": "/hot/Show A/S01E01.mkv", "DateCreated": "2020-01-02T00:00:00Z"},
+				{"Id": "ep-2", "Path": "/elsewhere/S00E01.mkv", "DateCreated": "2020-01-02T00:00:00Z"}
+			]}`))
+		default:
+			_, _ = w.Write([]byte(`{"Items": [
+				{"Id": "series-1", "Type": "Series", "Path": "/hot/Show A"},
+				{"Id": "series-down", "Type": "Series", "Path": "/hot/Show B"},
+				{"Id": "series-garbled", "Type": "Series", "Path": "/hot/Show C"}
+			]}`))
+		}
+	}))
+	defer srv.Close()
+
+	snapshot, err := testClient(t, srv.URL).SnapshotAddedDates([]string{"/hot/Show A", "/hot/Show B", "/hot/Show C"})
+	if err == nil || !strings.Contains(err.Error(), "listing episodes of /hot/Show B") || !strings.Contains(err.Error(), "listing episodes of /hot/Show C: decoding response") {
+		t.Errorf("SnapshotAddedDates error = %v, want both failed series named", err)
+	}
+	assertAddedDates(t, snapshot, map[string]AddedDates{
+		"/hot/Show A": {"S01E01.mkv": time.Date(2020, 1, 2, 0, 0, 0, 0, time.UTC)},
+	})
+}
+
+// TestClient_LibraryListingFailuresAreErrors: with no library listing there
+// is nothing to snapshot or match, which mustn't pass for an empty library.
+func TestClient_LibraryListingFailuresAreErrors(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "boom", http.StatusInternalServerError)
+	}))
+	defer srv.Close()
+	c := testClient(t, srv.URL)
+
+	if ids, err := c.LibraryItemIDs(); err == nil || ids != nil {
+		t.Errorf("LibraryItemIDs = %v, %v; want an error", ids, err)
+	}
+	if snapshot, err := c.SnapshotAddedDates([]string{"/hot/Movie A"}); err == nil || snapshot != nil {
+		t.Errorf("SnapshotAddedDates = %v, %v; want an error", snapshot, err)
+	}
+}
+
+// TestClient_SetDateCreated_UnreadableItemIsNeverWritten: the update sends
+// the whole item back, so one that couldn't be read whole isn't sent.
+func TestClient_SetDateCreated_UnreadableItemIsNeverWritten(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			t.Errorf("unexpected %s %s", r.Method, r.URL.Path)
+		}
+		_, _ = w.Write([]byte(`["not an item"]`))
+	}))
+	defer srv.Close()
+
+	err := testClient(t, srv.URL).setDateCreated("movie-1", "u1", time.Date(2021, 3, 14, 0, 0, 0, 0, time.UTC))
+	if err == nil || !strings.Contains(err.Error(), "reading item movie-1: decoding response") {
+		t.Fatalf("setDateCreated error = %v, want a decoding error", err)
+	}
 }
 
 // TestClient_ResolveAndRefresh_PutsBackDateAddedBeforeRefreshing covers the
@@ -1225,6 +1319,37 @@ func TestClient_SystemInfoFailures(t *testing.T) {
 				t.Errorf("Ping() version = %q, want an error", version)
 			}
 		})
+	}
+}
+
+// TestClient_ResponseCutShort: a connection dropped partway through the
+// answer is a failure for reads and writes both - whether Jellyfin acted on
+// the write is unknown.
+func TestClient_ResponseCutShort(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Length", "1000")
+		_, _ = w.Write([]byte(`{"Version": "10.11"`))
+	}))
+	defer srv.Close()
+	c := testClient(t, srv.URL)
+
+	if _, _, err := c.Ping(); err == nil || !strings.Contains(err.Error(), "GET /System/Info: reading response") {
+		t.Errorf("Ping error = %v, want a reading error", err)
+	}
+	if err := c.RefreshLibrary(); err == nil || !strings.Contains(err.Error(), "POST /Library/Refresh: reading response") {
+		t.Errorf("RefreshLibrary error = %v, want a reading error", err)
+	}
+}
+
+// TestClient_Post_UnencodableBodyIsNeverSent: nothing goes out in place of
+// a body that can't be written as JSON.
+func TestClient_Post_UnencodableBodyIsNeverSent(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Errorf("unexpected %s %s", r.Method, r.URL.Path)
+	}))
+	defer srv.Close()
+	if err := testClient(t, srv.URL).post("/Library/Media/Updated", nil, make(chan int)); err == nil || !strings.Contains(err.Error(), "encoding request") {
+		t.Fatalf("post error = %v, want an encoding error", err)
 	}
 }
 

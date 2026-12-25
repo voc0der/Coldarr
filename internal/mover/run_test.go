@@ -1,12 +1,16 @@
 package mover
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
+	"log"
+	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/vocoder/coldarr/internal/diskusage"
@@ -137,6 +141,100 @@ func TestRun_FinalConfirmationFailureStopsWaiting(t *testing.T) {
 	progress.Wait()
 	if e := progress.Snapshot().Entries[0]; !strings.Contains(e.Err, "could not be confirmed") || !strings.Contains(e.Err, "still checking") {
 		t.Errorf("a = %+v, want the deadline with the last confirmation error", e)
+	}
+}
+
+// TestRun_FailedMoveThatNeverWroteStopsWaiting: the app can report a move
+// failed before a byte of it reached the destination, so the wait ends for
+// that too, not only once usage has grown.
+func TestRun_FailedMoveThatNeverWroteStopsWaiting(t *testing.T) {
+	x := &testExecutor{confirmErr: map[string]error{"a": fmt.Errorf("%w: qBittorrent reports missingFiles", ErrMoveFailed)}}
+	opts := fastSerialOptions()
+	opts.SettleMaxWait = time.Hour
+
+	start := time.Now()
+	progress := Run[testEntry](x, []testEntry{{name: "a", dest: "/seed", size: 100}}, nil, opts)
+	progress.Wait()
+	if elapsed := time.Since(start); elapsed > 10*time.Second {
+		t.Fatalf("run took %v, want it to stop at the failure", elapsed)
+	}
+	if e := progress.Snapshot().Entries[0]; e.Status != StatusFailed || !strings.Contains(e.Err, "missingFiles") {
+		t.Errorf("a = %+v, want the app's failure", e)
+	}
+}
+
+// TestRun_DeadlineBeforeAnyConfirmation: running out of time before usage
+// ever looked settled enough to ask the app says only that - there's no
+// confirmation failure to name.
+func TestRun_DeadlineBeforeAnyConfirmation(t *testing.T) {
+	opts := fastSerialOptions()
+	opts.SettleStableChecks = 1000
+	opts.SettleMaxWait = 10 * time.Millisecond
+
+	progress := Run[testEntry](&testExecutor{}, []testEntry{{name: "a", dest: "/seed", size: 100}}, nil, opts)
+	progress.Wait()
+	e := progress.Snapshot().Entries[0]
+	if e.Status != StatusFailed || !strings.Contains(e.Err, "could not be confirmed within 10ms") || strings.Contains(e.Err, "last confirmation failed") {
+		t.Errorf("a = %+v, want the deadline alone reported", e)
+	}
+}
+
+// TestRun_DestinationLostRightAfterTheMove: with no reading of the
+// destination to compare later ones to, there's no telling when the move
+// lands, so it's reported failed rather than assumed done.
+func TestRun_DestinationLostRightAfterTheMove(t *testing.T) {
+	opts := fastSerialOptions()
+	opts.statFunc = func(string) (diskusage.Usage, error) {
+		return diskusage.Usage{}, errors.New("input/output error")
+	}
+
+	// No size, so the room check before the move has nothing to look at
+	// and the first reading is the one taken after it.
+	x := &testExecutor{}
+	progress := Run[testEntry](x, []testEntry{{name: "a", dest: "/seed"}}, nil, opts)
+	progress.Wait()
+	e := progress.Snapshot().Entries[0]
+	if e.Status != StatusFailed || !strings.Contains(e.Err, "move command was accepted") || !strings.Contains(e.Err, "input/output error") {
+		t.Errorf("a = %+v, want the lost destination reported", e)
+	}
+	if len(x.moved) != 1 {
+		t.Errorf("moved = %v, want the move itself to have been asked for", x.moved)
+	}
+}
+
+// TestRun_DefaultSettleTiming: left at zero, the settings mean three steady
+// readings five seconds apart.
+func TestRun_DefaultSettleTiming(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		opts := fastSerialOptions()
+		opts.SettleCheckInterval, opts.SettleStableChecks, opts.SettleMaxWait = 0, 0, 0
+
+		start := time.Now()
+		progress := Run[testEntry](&testExecutor{}, []testEntry{{name: "a", dest: "/seed"}}, nil, opts)
+		progress.Wait()
+		if e := progress.Snapshot().Entries[0]; e.Status != StatusDone {
+			t.Fatalf("a = %+v, want it landed", e)
+		}
+		if elapsed := time.Since(start).Round(time.Second); elapsed != 15*time.Second {
+			t.Errorf("settled after %v, want 15s", elapsed)
+		}
+	})
+}
+
+// TestDefaults_RealDiskAndStandardLog: outside tests nothing overrides
+// where usage is read from or where the log goes.
+func TestDefaults_RealDiskAndStandardLog(t *testing.T) {
+	dir := t.TempDir()
+	if u, err := (Options{}).stat(dir); err != nil || u.Path != dir || u.TotalBytes == 0 {
+		t.Errorf("stat = %+v, %v; want the filesystem's own usage", u, err)
+	}
+
+	var out bytes.Buffer
+	log.SetOutput(&out)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	(&Movers{}).logf("moved %d", 3)
+	if !strings.Contains(out.String(), "moved 3") {
+		t.Errorf("log = %q, want the line in the standard log", out.String())
 	}
 }
 

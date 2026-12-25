@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -27,13 +28,24 @@ func runColdarr(t *testing.T, args ...string) (string, error) {
 // captureStdout returns everything fn prints to os.Stdout.
 func captureStdout(t *testing.T, fn func()) string {
 	t.Helper()
+	return capture(t, &os.Stdout, fn)
+}
+
+// captureStderr returns everything fn prints to os.Stderr.
+func captureStderr(t *testing.T, fn func()) string {
+	t.Helper()
+	return capture(t, &os.Stderr, fn)
+}
+
+func capture(t *testing.T, stream **os.File, fn func()) string {
+	t.Helper()
 	r, w, err := os.Pipe()
 	if err != nil {
 		t.Fatalf("os.Pipe: %v", err)
 	}
-	orig := os.Stdout
-	os.Stdout = w
-	defer func() { os.Stdout = orig }()
+	orig := *stream
+	*stream = w
+	defer func() { *stream = orig }()
 
 	out := make(chan string)
 	go func() {
@@ -117,6 +129,7 @@ type fakeRadarr struct {
 	moves        []string // the rootFolderPath of each move requested
 	moving       int      // started move commands to report
 	commandsDown bool     // the command queue can't be read
+	moviesDown   bool     // the library can't be read
 	failMoves    bool
 }
 
@@ -135,6 +148,13 @@ func newFakeRadarr(t *testing.T, root string) *fakeRadarr {
 		}
 	}
 	mux.HandleFunc("GET /api/v3/movie", func(w http.ResponseWriter, r *http.Request) {
+		f.mu.Lock()
+		down := f.moviesDown
+		f.mu.Unlock()
+		if down {
+			http.Error(w, "database is locked", http.StatusInternalServerError)
+			return
+		}
 		_ = json.NewEncoder(w).Encode([]map[string]any{movie()})
 	})
 	mux.HandleFunc("GET /api/v3/movie/1", func(w http.ResponseWriter, r *http.Request) {
@@ -211,6 +231,25 @@ func TestVersion(t *testing.T) {
 	}
 }
 
+// TestMain_ExitStatus: a command that works leaves the exit status alone,
+// and one that fails says why on stderr and exits 1, for scripts to act on.
+func TestMain_ExitStatus(t *testing.T) {
+	origArgs := os.Args
+	var codes []int
+	exit = func(code int) { codes = append(codes, code) }
+	t.Cleanup(func() { os.Args, exit = origArgs, os.Exit })
+
+	os.Args = []string{"coldarr", "version"}
+	if out := captureStdout(t, main); strings.TrimSpace(out) != version || len(codes) != 0 {
+		t.Errorf("coldarr version printed %q and exited %v, want the version and no explicit exit", out, codes)
+	}
+
+	os.Args = []string{"coldarr", "frobnicate"}
+	if out := captureStderr(t, main); !strings.Contains(out, `error: unknown command "frobnicate"`) || !slices.Equal(codes, []int{1}) {
+		t.Errorf("coldarr frobnicate printed %q and exited %v, want the error and status 1", out, codes)
+	}
+}
+
 // TestConfigPath_DefaultsToCOLDARR_CONFIG: with no --config flag, the
 // config (and the connection store beside it) comes from COLDARR_CONFIG,
 // which is how the Docker image points Coldarr at /config.
@@ -241,5 +280,40 @@ func TestLoadEngine_NeedsALibraryAndAValidConfig(t *testing.T) {
 	}
 	if _, err := runColdarr(t, "--config", broken, "plan"); err == nil || !strings.Contains(err.Error(), "at least one tier must be configured") {
 		t.Errorf("plan with no tiers = %v, want the config rejected", err)
+	}
+}
+
+// TestLoadEngine_UnreadableState: with the connection store or the move
+// history unreadable, commands stop. Carrying on would mean planning with
+// no connections, or with every cooldown forgotten.
+func TestLoadEngine_UnreadableState(t *testing.T) {
+	cfgPath, _, _ := testConfig(t)
+	dir := filepath.Dir(cfgPath)
+
+	if err := os.WriteFile(filepath.Join(dir, "history.json"), []byte("[{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runColdarr(t, "--config", cfgPath, "plan"); err == nil || !strings.Contains(err.Error(), "parsing history") {
+		t.Errorf("plan with a corrupt history = %v, want it refused", err)
+	}
+
+	breakConnectionStore(t, dir)
+	for _, command := range []string{"report", "plan", "apply"} {
+		if _, err := runColdarr(t, "--config", cfgPath, command); err == nil || !strings.Contains(err.Error(), "reading encryption key") {
+			t.Errorf("%s with an unreadable connection store = %v, want it refused", command, err)
+		}
+	}
+}
+
+// breakConnectionStore makes the connection store in dir impossible to
+// open, by putting a directory where its key goes.
+func breakConnectionStore(t *testing.T, dir string) {
+	t.Helper()
+	key := filepath.Join(dir, ".coldarr.key")
+	if err := os.RemoveAll(key); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(key, 0o750); err != nil {
+		t.Fatal(err)
 	}
 }

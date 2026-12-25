@@ -1,6 +1,7 @@
 package webui
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -74,6 +75,22 @@ func TestStringSliceClaim(t *testing.T) {
 	}
 	if got := stringSliceClaim(42.0); got != nil {
 		t.Errorf("stringSliceClaim(42) = %#v, want nothing", got)
+	}
+}
+
+func TestStringClaim(t *testing.T) {
+	for _, tt := range []struct {
+		claim any
+		want  string
+	}{
+		{claim: "user-1", want: "user-1"},
+		{claim: json.Number("1042"), want: "1042"},
+		{claim: 1042.0, want: ""},
+		{claim: nil, want: ""},
+	} {
+		if got := stringClaim(tt.claim); got != tt.want {
+			t.Errorf("stringClaim(%#v) = %q, want %q", tt.claim, got, tt.want)
+		}
 	}
 }
 

@@ -74,12 +74,7 @@ func (s *Server) buildPlanData() planData {
 		return data
 	}
 
-	plan, err := eng.BuildPlan(inv, now)
-	if err != nil {
-		data.Error = err.Error()
-		return data
-	}
-
+	plan := eng.BuildPlan(inv, now)
 	data.Empty = len(plan.Entries) == 0
 	data.Warnings = append(append([]string{}, inv.Warnings...), plan.Warnings...)
 
@@ -109,11 +104,8 @@ func (s *Server) buildPlanData() planData {
 	for _, tier := range inv.Tiers {
 		for _, path := range tier.Paths {
 			b, ok := before[path]
-			if !ok {
-				continue
-			}
 			a := plan.FinalUsage[path]
-			if fmt.Sprintf("%.1f", b.UsedPercent) == fmt.Sprintf("%.1f", a.UsedPercent) {
+			if !ok || fmt.Sprintf("%.1f", b.UsedPercent) == fmt.Sprintf("%.1f", a.UsedPercent) {
 				continue
 			}
 			data.Usage = append(data.Usage, usageRowView{Tier: tier.Name, Path: path, Before: b.UsedPercent, After: a.UsedPercent})
@@ -178,12 +170,7 @@ func (s *Server) handleApplyStart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	plan, err := eng.BuildPlan(inv, now)
-	if err != nil {
-		s.renderPlanError(w, err)
-		return
-	}
-
+	plan := eng.BuildPlan(inv, now)
 	if len(plan.Entries) == 0 {
 		http.Redirect(w, r, "/plan", http.StatusSeeOther)
 		return

@@ -89,6 +89,36 @@ func TestBuildPlan_OldestFirstOntoTheFullestSeedPathUnderTarget(t *testing.T) {
 	}
 }
 
+// TestBuildPlan_SeedPathsOnOneDriveShareItsRoom: two paths on the same
+// drive are one lot of free space, so a move into either fills both.
+func TestBuildPlan_SeedPathsOnOneDriveShareItsRoom(t *testing.T) {
+	plan := BuildPlan(PlanInput{
+		Downloads: []*Download{
+			ready("a", "First", "/downloads", 150, 9*24*time.Hour),
+			ready("b", "Second", "/downloads", 150, 4*24*time.Hour),
+		},
+		Tiers: planTiers(), // max 90%
+		Usage: map[string]diskusage.Usage{
+			"/downloads": usage(500, 1000),
+			"/seed1/":    usage(700, 1000),
+			"/seed2":     usage(700, 1000),
+		},
+		VolumeOf: map[string]uint64{"/downloads": 1, "/seed1/": 2, "/seed2": 2},
+		FS:       planFS{},
+	})
+	if len(plan.Entries) != 1 || plan.Entries[0].Name != "First" {
+		t.Fatalf("entries = %+v, want only the first: the drive has room for one", plan.Entries)
+	}
+	for _, p := range []string{"/seed1", "/seed2"} {
+		if u := plan.FinalUsage[p]; u.UsedBytes != 850 {
+			t.Errorf("projected %s used = %d, want 850 on both paths", p, u.UsedBytes)
+		}
+	}
+	if len(plan.Warnings) == 0 {
+		t.Error("want a warning about the download that didn't fit")
+	}
+}
+
 func TestBuildPlan_FallsBackToMaxAndWarnsWhenNothingFits(t *testing.T) {
 	plan := BuildPlan(PlanInput{
 		Downloads: []*Download{ready("a", "Fits.Under.Max", "/downloads", 50, 5*24*time.Hour), ready("b", "Too.Big", "/downloads", 200, 4*24*time.Hour)},

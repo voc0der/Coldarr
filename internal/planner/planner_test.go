@@ -87,10 +87,7 @@ func TestBuild_NoMoveWhenNoColdCandidates(t *testing.T) {
 		Now:     time.Now(),
 	}
 
-	plan, err := Build(in)
-	if err != nil {
-		t.Fatalf("Build: %v", err)
-	}
+	plan := Build(in)
 	if len(plan.Entries) != 0 {
 		t.Fatalf("expected no moves, got %d", len(plan.Entries))
 	}
@@ -113,10 +110,7 @@ func TestBuild_MovesColdItemsRegardlessOfHotUsage(t *testing.T) {
 		Now:     time.Now(),
 	}
 
-	plan, err := Build(in)
-	if err != nil {
-		t.Fatalf("Build: %v", err)
-	}
+	plan := Build(in)
 	// Every cold-eligible item on hot storage moves whenever cold has
 	// room - there's no hot-side pressure gate anymore.
 	if len(plan.Entries) != 2 {
@@ -148,10 +142,7 @@ func TestBuild_PrefersTargetOverMaxFallback(t *testing.T) {
 		Now:     time.Now(),
 	}
 
-	plan, err := Build(in)
-	if err != nil {
-		t.Fatalf("Build: %v", err)
-	}
+	plan := Build(in)
 	if len(plan.Entries) != 1 {
 		t.Fatalf("expected 1 move, got %d: %+v", len(plan.Entries), plan.Entries)
 	}
@@ -179,10 +170,7 @@ func TestBuild_FallsBackToMaxWhenNoTargetRoomExists(t *testing.T) {
 		Now:     time.Now(),
 	}
 
-	plan, err := Build(in)
-	if err != nil {
-		t.Fatalf("Build: %v", err)
-	}
+	plan := Build(in)
 	if len(plan.Entries) != 1 {
 		t.Fatalf("expected 1 move, got %d: %+v", len(plan.Entries), plan.Entries)
 	}
@@ -211,10 +199,7 @@ func TestBuild_NeverExceedsMaxEvenAsFallback(t *testing.T) {
 		Now:     time.Now(),
 	}
 
-	plan, err := Build(in)
-	if err != nil {
-		t.Fatalf("Build: %v", err)
-	}
+	plan := Build(in)
 	if len(plan.Entries) != 0 {
 		t.Fatalf("expected no moves when every destination would exceed its max, got %d", len(plan.Entries))
 	}
@@ -247,10 +232,7 @@ func TestBuild_RespectsCooldown(t *testing.T) {
 		Now:     time.Now(),
 	}
 
-	plan, err := Build(in)
-	if err != nil {
-		t.Fatalf("Build: %v", err)
-	}
+	plan := Build(in)
 	if len(plan.Entries) != 0 {
 		t.Fatalf("expected item in cooldown to be skipped, got %d moves", len(plan.Entries))
 	}
@@ -306,10 +288,7 @@ func TestBuild_TreatsSameVolumePathsAsSharedCapacity(t *testing.T) {
 		Now:     time.Now(),
 	}
 
-	plan, err := Build(in)
-	if err != nil {
-		t.Fatalf("Build: %v", err)
-	}
+	plan := Build(in)
 
 	// The shared disk only has 50 GB free - enough for one 40 GB item,
 	// not two, even though each path's tier looks independently roomy.
@@ -344,10 +323,7 @@ func TestBuild_UnavailablePathIsSkippedNotAssumedEmpty(t *testing.T) {
 		Now:     time.Now(),
 	}
 
-	plan, err := Build(in)
-	if err != nil {
-		t.Fatalf("Build: %v", err)
-	}
+	plan := Build(in)
 	if len(plan.Entries) != 0 {
 		t.Fatalf("expected no moves when all destinations are unavailable, got %d", len(plan.Entries))
 	}
@@ -371,10 +347,7 @@ func TestBuild_UnavailableSourcePathsAreNotPlanned(t *testing.T) {
 			Now:     time.Now(),
 		}
 
-		plan, err := Build(in)
-		if err != nil {
-			t.Fatalf("Build: %v", err)
-		}
+		plan := Build(in)
 		if len(plan.Entries) != 0 {
 			t.Fatalf("must not plan from an unavailable source: %+v", plan.Entries)
 		}
@@ -393,10 +366,7 @@ func TestBuild_UnavailableSourcePathsAreNotPlanned(t *testing.T) {
 			Now:     time.Now(),
 		}
 
-		plan, err := Build(in)
-		if err != nil {
-			t.Fatalf("Build: %v", err)
-		}
+		plan := Build(in)
 		if len(plan.Entries) != 0 {
 			t.Fatalf("must not plan from an unavailable source: %+v", plan.Entries)
 		}
@@ -437,10 +407,7 @@ func TestBuild_SamePhaseDoesNotSpendAnotherMovesSourceFree(t *testing.T) {
 		Now:     time.Now(),
 	}
 
-	plan, err := Build(in)
-	if err != nil {
-		t.Fatalf("Build: %v", err)
-	}
+	plan := Build(in)
 	if len(plan.Entries) != 2 {
 		t.Fatalf("both fills should land after the dependency is phased safely: %+v", plan.Entries)
 	}
@@ -489,10 +456,7 @@ func TestBuild_RespectsRealFreeSpaceNotRawTotal(t *testing.T) {
 		Policy:  config.PolicyConfig{CooldownDays: 30, MinMoveSizeGB: 1},
 		Now:     time.Now(),
 	}
-	plan, err := Build(in)
-	if err != nil {
-		t.Fatalf("Build: %v", err)
-	}
+	plan := Build(in)
 	if len(plan.Entries) != 0 {
 		t.Fatalf("expected /cold1 to be rejected (only 5 GB actually free for a 6 GB item), got: %+v", plan.Entries)
 	}
@@ -544,10 +508,7 @@ func TestBuild_PromotesUpcomingItemOnColdBackToHot(t *testing.T) {
 		Now:     time.Now(),
 	}
 
-	plan, err := Build(in)
-	if err != nil {
-		t.Fatalf("Build: %v", err)
-	}
+	plan := Build(in)
 	if len(plan.Entries) != 1 {
 		t.Fatalf("expected 1 promotion move, got %d: %+v", len(plan.Entries), plan.Entries)
 	}
@@ -581,10 +542,7 @@ func TestBuild_NeverReclaimsProtectedGrowRiskItems(t *testing.T) {
 				Now:     time.Now(),
 			}
 
-			plan, err := Build(in)
-			if err != nil {
-				t.Fatalf("Build: %v", err)
-			}
+			plan := Build(in)
 			if len(plan.Entries) != 0 {
 				t.Fatalf("protected item must never move despite grow-risk flags: %+v", plan.Entries)
 			}
@@ -608,10 +566,7 @@ func TestBuild_UpcomingOnColdWarnsWhenNoHotRoom(t *testing.T) {
 		Now:     time.Now(),
 	}
 
-	plan, err := Build(in)
-	if err != nil {
-		t.Fatalf("Build: %v", err)
-	}
+	plan := Build(in)
 	if len(plan.Entries) != 0 {
 		t.Fatalf("expected no move when hot has no room, got %d: %+v", len(plan.Entries), plan.Entries)
 	}
@@ -633,10 +588,7 @@ func TestBuild_UpcomingAlreadyOnHotIsNotPromoted(t *testing.T) {
 		Now:     time.Now(),
 	}
 
-	plan, err := Build(in)
-	if err != nil {
-		t.Fatalf("Build: %v", err)
-	}
+	plan := Build(in)
 	if len(plan.Entries) != 0 {
 		t.Fatalf("expected no move for an upcoming item already on hot, got %d: %+v", len(plan.Entries), plan.Entries)
 	}
@@ -659,10 +611,7 @@ func TestBuild_NonUpcomingOnColdIsNotPromoted(t *testing.T) {
 		Now:     time.Now(),
 	}
 
-	plan, err := Build(in)
-	if err != nil {
-		t.Fatalf("Build: %v", err)
-	}
+	plan := Build(in)
 	if len(plan.Entries) != 0 {
 		t.Fatalf("expected promotion to stay scoped to Upcoming items only, got %d moves: %+v", len(plan.Entries), plan.Entries)
 	}
@@ -691,10 +640,7 @@ func TestBuild_PromotionFreesColdRoomForSubsequentPacking(t *testing.T) {
 		Now:     time.Now(),
 	}
 
-	plan, err := Build(in)
-	if err != nil {
-		t.Fatalf("Build: %v", err)
-	}
+	plan := Build(in)
 	if len(plan.Entries) != 2 {
 		t.Fatalf("expected both the promotion and the freed-up hot->cold move, got %d: %+v", len(plan.Entries), plan.Entries)
 	}
@@ -713,10 +659,7 @@ func TestBuild_PromotesQualityCutoffUnmetItemOnColdBackToHot(t *testing.T) {
 		Now:     time.Now(),
 	}
 
-	plan, err := Build(in)
-	if err != nil {
-		t.Fatalf("Build: %v", err)
-	}
+	plan := Build(in)
 	if len(plan.Entries) != 1 {
 		t.Fatalf("expected 1 reclaim move, got %d: %+v", len(plan.Entries), plan.Entries)
 	}
@@ -742,10 +685,7 @@ func TestBuild_QualityCutoffUnmetAlreadyOnHotIsNotPromoted(t *testing.T) {
 		Now:     time.Now(),
 	}
 
-	plan, err := Build(in)
-	if err != nil {
-		t.Fatalf("Build: %v", err)
-	}
+	plan := Build(in)
 	if len(plan.Entries) != 0 {
 		t.Fatalf("expected no move for a cutoff-unmet item already on hot, got %d: %+v", len(plan.Entries), plan.Entries)
 	}
@@ -767,10 +707,7 @@ func TestBuild_UnmonitoredCutoffUnmetOnColdIsNotPromoted(t *testing.T) {
 		Now:     time.Now(),
 	}
 
-	plan, err := Build(in)
-	if err != nil {
-		t.Fatalf("Build: %v", err)
-	}
+	plan := Build(in)
 	if len(plan.Entries) != 0 {
 		t.Fatalf("expected no move for an unmonitored cutoff-unmet item, got %d: %+v", len(plan.Entries), plan.Entries)
 	}
@@ -799,10 +736,7 @@ func TestBuild_QualityCutoffPromotionFreesColdRoomForSubsequentPacking(t *testin
 		Now:     time.Now(),
 	}
 
-	plan, err := Build(in)
-	if err != nil {
-		t.Fatalf("Build: %v", err)
-	}
+	plan := Build(in)
 	if len(plan.Entries) != 2 {
 		t.Fatalf("expected both the reclaim and the freed-up hot->cold move, got %d: %+v", len(plan.Entries), plan.Entries)
 	}
@@ -836,10 +770,7 @@ func TestBuild_ReclaimSucceedsAfterFillFreesHotRoom(t *testing.T) {
 		Now:     time.Now(),
 	}
 
-	plan, err := Build(in)
-	if err != nil {
-		t.Fatalf("Build: %v", err)
-	}
+	plan := Build(in)
 	if len(plan.Warnings) != 0 {
 		t.Fatalf("expected no warnings once both resolve, got %v", plan.Warnings)
 	}
@@ -895,15 +826,45 @@ func TestBuild_ReclaimRespectsDefaultHotCeilingEvenWithRawBytesToSpare(t *testin
 		Now:     time.Now(),
 	}
 
-	plan, err := Build(in)
-	if err != nil {
-		t.Fatalf("Build: %v", err)
-	}
+	plan := Build(in)
 	if len(plan.Entries) != 0 {
 		t.Fatalf("expected the reclaim to be rejected by the default hot ceiling, got %d: %+v", len(plan.Entries), plan.Entries)
 	}
 	if len(plan.Warnings) == 0 {
 		t.Fatal("expected a warning when the reclaim would cross the default hot ceiling")
+	}
+}
+
+// TestBuild_NeverPicksADestinationItCannotMeasure: a filesystem can report
+// a size of zero (some network mounts do), or free space beyond its own
+// size (a dataset drawing on a shared pool). Neither says how full a move
+// would leave it, so nothing is planned there - on cold storage or hot.
+func TestBuild_NeverPicksADestinationItCannotMeasure(t *testing.T) {
+	unmeasurable := map[string]diskusage.Usage{
+		"no size":                 {},
+		"more free than its size": {TotalBytes: 100 * gib, UsedBytes: 60 * gib, FreeBytes: 100 * gib, UsedPercent: 37.5},
+	}
+	for name, bad := range unmeasurable {
+		t.Run(name, func(t *testing.T) {
+			in := Input{
+				Tiers:   testTiers(),
+				Usage:   map[string]diskusage.Usage{"/hot": usage(1000*gib, 500*gib), "/cold1": bad, "/cold2": bad},
+				Items:   []ItemEval{coldItem(1, "Movie A", 50*gib)},
+				History: emptyHistory(t),
+				Policy:  config.PolicyConfig{CooldownDays: 30, MinMoveSizeGB: 1},
+				Now:     time.Now(),
+			}
+			if plan := Build(in); len(plan.Entries) != 0 || len(plan.Warnings) != 1 {
+				t.Errorf("fill: entries = %+v, warnings = %v; want no move and one warning", plan.Entries, plan.Warnings)
+			}
+
+			in.Tiers = tvTiers()
+			in.Usage = map[string]diskusage.Usage{"/hot": bad, "/cold1": usage(1000*gib, 100*gib)}
+			in.Items = []ItemEval{upcomingItem("Show A", "/cold1", 50*gib)}
+			if plan := Build(in); len(plan.Entries) != 0 || len(plan.Warnings) != 1 {
+				t.Errorf("reclaim: entries = %+v, warnings = %v; want no move and one warning", plan.Entries, plan.Warnings)
+			}
+		})
 	}
 }
 
@@ -935,10 +896,7 @@ func TestBuild_ExplicitHotMaxUsedPercentOverridesDefault(t *testing.T) {
 		Now:     time.Now(),
 	}
 
-	plan, err := Build(in)
-	if err != nil {
-		t.Fatalf("Build: %v", err)
-	}
+	plan := Build(in)
 	if len(plan.Entries) != 1 {
 		t.Fatalf("expected the reclaim to succeed under the tier's own 99%% MaxUsedPercent, got %d entries and warnings %v", len(plan.Entries), plan.Warnings)
 	}
@@ -967,10 +925,7 @@ func TestBuild_ReclaimAllocationPlacesLargerConstrainedItemFirst(t *testing.T) {
 		Now:     time.Now(),
 	}
 
-	plan, err := Build(in)
-	if err != nil {
-		t.Fatalf("Build: %v", err)
-	}
+	plan := Build(in)
 	if len(plan.Entries) != 2 || len(plan.Warnings) != 0 {
 		t.Fatalf("both reclaims have a feasible allocation, got entries=%+v warnings=%v", plan.Entries, plan.Warnings)
 	}
@@ -1009,10 +964,7 @@ func TestBuild_ReclaimAllocationPreservesMediaSpecificDestination(t *testing.T) 
 		Now:     time.Now(),
 	}
 
-	plan, err := Build(in)
-	if err != nil {
-		t.Fatalf("Build: %v", err)
-	}
+	plan := Build(in)
 	if len(plan.Entries) != 2 || len(plan.Warnings) != 0 {
 		t.Fatalf("both media-specific reclaims have a feasible allocation, got entries=%+v warnings=%v", plan.Entries, plan.Warnings)
 	}
@@ -1051,10 +1003,7 @@ func TestBuild_ReclaimAllocationRepairsGreedyBinPacking(t *testing.T) {
 		Now:     time.Now(),
 	}
 
-	plan, err := Build(in)
-	if err != nil {
-		t.Fatalf("Build: %v", err)
-	}
+	plan := Build(in)
 	if len(plan.Entries) != 4 || len(plan.Warnings) != 0 {
 		t.Fatalf("all four reclaims fit as 3+2 and 4+2, got entries=%+v warnings=%v", plan.Entries, plan.Warnings)
 	}
@@ -1064,6 +1013,52 @@ func TestBuild_ReclaimAllocationRepairsGreedyBinPacking(t *testing.T) {
 	}
 	if placedBytes["/hot-five"] != 5*gib || placedBytes["/hot-six"] != 6*gib {
 		t.Fatalf("expected exact 5/6 GB partition, got %v", placedBytes)
+	}
+}
+
+// TestBuild_ReclaimAllocationRepairsAroundAConstrainedItem: the same
+// repair, with an item in the batch that only one drive can take. It's
+// given its place first, and the rest are packed around it.
+func TestBuild_ReclaimAllocationRepairsAroundAConstrainedItem(t *testing.T) {
+	tiers := []model.Tier{
+		{Name: "hot-five", Role: model.RoleHot, Paths: []string{"/hot-five"}, Media: []model.MediaType{model.TV}, MaxUsedPercent: 100},
+		{Name: "hot-shared", Role: model.RoleHot, Paths: []string{"/hot-shared"}, Media: []model.MediaType{model.Movie, model.TV}, MaxUsedPercent: 100},
+		{Name: "cold", Role: model.RoleCold, Paths: []string{"/cold"}, Media: []model.MediaType{model.Movie, model.TV}, TargetUsedPercent: 92, MaxUsedPercent: 95},
+	}
+	var items []ItemEval
+	for i, sizeBytes := range []int64{2 * gib, 2 * gib, 3 * gib, 4 * gib} {
+		item := upcomingItem(fmt.Sprintf("Show %d", i+1), "/cold", sizeBytes)
+		item.Item.ID = i + 1
+		items = append(items, item)
+	}
+	movie := upcomingItem("Movie A", "/cold", 1*gib)
+	movie.Item.ArrApp, movie.Item.Type = "radarr", model.Movie
+	items = append(items, movie)
+
+	plan := Build(Input{
+		Tiers: tiers,
+		Usage: map[string]diskusage.Usage{
+			"/hot-five":   usage(100*gib, 95*gib),
+			"/hot-shared": usage(100*gib, 93*gib), // 7 GB: the movie, plus 4+2 of the shows
+			"/cold":       usage(1000*gib, 100*gib),
+		},
+		Items:   items,
+		History: emptyHistory(t),
+		Policy:  config.PolicyConfig{CooldownDays: 30, MinMoveSizeGB: 1},
+		Now:     time.Now(),
+	})
+	if len(plan.Entries) != 5 || len(plan.Warnings) != 0 {
+		t.Fatalf("all five reclaims fit, got entries=%+v warnings=%v", plan.Entries, plan.Warnings)
+	}
+	placedBytes := map[string]int64{}
+	for _, entry := range plan.Entries {
+		placedBytes[entry.ToPath] += entry.Item.SizeBytes
+		if entry.Item.Title == "Movie A" && entry.ToPath != "/hot-shared" {
+			t.Errorf("Movie A went to %s, which takes no movies", entry.ToPath)
+		}
+	}
+	if placedBytes["/hot-five"] != 5*gib || placedBytes["/hot-shared"] != 7*gib {
+		t.Fatalf("expected an exact 5/7 GB partition, got %v", placedBytes)
 	}
 }
 
@@ -1094,10 +1089,7 @@ func TestBuild_FirstEnabledReclaimDoesNotWaitForLargerPeer(t *testing.T) {
 		Now:     time.Now(),
 	}
 
-	plan, err := Build(in)
-	if err != nil {
-		t.Fatalf("Build: %v", err)
-	}
+	plan := Build(in)
 	if len(plan.Entries) != 7 || len(plan.Warnings) != 0 {
 		t.Fatalf("expected all fills and reclaims, got entries=%+v warnings=%v", plan.Entries, plan.Warnings)
 	}
@@ -1152,10 +1144,7 @@ func TestBuild_ReclaimsRunAsSoonAsFillsMakeEnoughRoom(t *testing.T) {
 		Now:     time.Now(),
 	}
 
-	plan, err := Build(in)
-	if err != nil {
-		t.Fatalf("Build: %v", err)
-	}
+	plan := Build(in)
 
 	var fillsBefore, fillsAfter, reclaims int
 	reclaimPhase := -1
@@ -1206,10 +1195,7 @@ func TestBuild_StillWarnsWhenNoRoundEverMakesRoom(t *testing.T) {
 		Now:     time.Now(),
 	}
 
-	plan, err := Build(in)
-	if err != nil {
-		t.Fatalf("Build: %v", err)
-	}
+	plan := Build(in)
 	if len(plan.Entries) != 0 {
 		t.Fatalf("expected no moves when hot never has room, got %d: %+v", len(plan.Entries), plan.Entries)
 	}
@@ -1247,10 +1233,7 @@ func TestBuild_ReclaimsFavoriteOnColdBackToHot(t *testing.T) {
 		Now:     time.Now(),
 	}
 
-	plan, err := Build(in)
-	if err != nil {
-		t.Fatalf("Build: %v", err)
-	}
+	plan := Build(in)
 	if len(plan.Entries) != 1 {
 		t.Fatalf("expected the favorite to be reclaimed to hot, got %d moves: %+v", len(plan.Entries), plan.Entries)
 	}
@@ -1296,10 +1279,7 @@ func TestBuild_FavoriteOnColdEvictsColdCandidateToMakeRoom(t *testing.T) {
 		Now:     time.Now(),
 	}
 
-	plan, err := Build(in)
-	if err != nil {
-		t.Fatalf("Build: %v", err)
-	}
+	plan := Build(in)
 	if len(plan.Warnings) != 0 {
 		t.Fatalf("expected no warnings once the eviction makes room, got %v", plan.Warnings)
 	}
@@ -1362,10 +1342,7 @@ func TestBuild_FavoriteReclaimIgnoresCooldownAndMinMoveSize(t *testing.T) {
 		Now:     time.Now(),
 	}
 
-	plan, err := Build(in)
-	if err != nil {
-		t.Fatalf("Build: %v", err)
-	}
+	plan := Build(in)
 	if len(plan.Entries) != 1 {
 		t.Fatalf("expected the favorite reclaim to bypass cooldown and min move size, got %d moves: %+v", len(plan.Entries), plan.Entries)
 	}
@@ -1395,10 +1372,7 @@ func TestBuild_FavoriteAlreadyOnHotIsLeftAlone(t *testing.T) {
 		Now:     time.Now(),
 	}
 
-	plan, err := Build(in)
-	if err != nil {
-		t.Fatalf("Build: %v", err)
-	}
+	plan := Build(in)
 	if len(plan.Entries) != 0 {
 		t.Fatalf("a favorite on hot must never be moved to cold, got %+v", plan.Entries)
 	}
@@ -1417,10 +1391,7 @@ func TestBuild_FavoriteOnColdWarnsWhenNoHotRoom(t *testing.T) {
 		Now:     time.Now(),
 	}
 
-	plan, err := Build(in)
-	if err != nil {
-		t.Fatalf("Build: %v", err)
-	}
+	plan := Build(in)
 	if len(plan.Entries) != 0 {
 		t.Fatalf("expected no move when hot has no room, got %d: %+v", len(plan.Entries), plan.Entries)
 	}
@@ -1460,10 +1431,7 @@ func TestBuild_NeverReclaimsFavoriteThatIsAlsoProtected(t *testing.T) {
 				Now:     time.Now(),
 			}
 
-			plan, err := Build(in)
-			if err != nil {
-				t.Fatalf("Build: %v", err)
-			}
+			plan := Build(in)
 			if len(plan.Entries) != 0 {
 				t.Fatalf("a protected favorite must never move: %+v", plan.Entries)
 			}
@@ -1495,10 +1463,7 @@ func TestBuild_NonFavoriteHotItemOnColdIsNotReclaimed(t *testing.T) {
 		Now:     time.Now(),
 	}
 
-	plan, err := Build(in)
-	if err != nil {
-		t.Fatalf("Build: %v", err)
-	}
+	plan := Build(in)
 	if len(plan.Entries) != 0 {
 		t.Fatalf("expected reclaim to stay scoped to favorites/upcoming/cutoff-unmet, got %d moves: %+v", len(plan.Entries), plan.Entries)
 	}
@@ -1561,10 +1526,7 @@ func TestBuild_FavoriteScoredByRealPolicyIsReclaimed(t *testing.T) {
 				Now:     now,
 			}
 
-			plan, err := Build(in)
-			if err != nil {
-				t.Fatalf("Build: %v", err)
-			}
+			plan := Build(in)
 
 			reclaimed := len(plan.Entries) == 1 && plan.Entries[0].ToTier == "hot"
 			if reclaimed != tt.wantReclaimed {

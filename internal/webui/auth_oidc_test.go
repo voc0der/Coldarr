@@ -19,6 +19,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/coreos/go-oidc/v3/oidc"
 	"github.com/coreos/go-oidc/v3/oidc/oidctest"
 
 	"github.com/vocoder/coldarr/internal/config"
@@ -295,6 +296,7 @@ func TestOIDCCallback_RefusesWhatItCannotTrust(t *testing.T) {
 		{name: "provider reported an error", query: func(auth url.Values) string { return "error=access_denied&state=" + url.QueryEscape(auth.Get("state")) }, wantCode: http.StatusUnauthorized, wantBody: "refused the sign-in: access_denied"},
 		{name: "forged state", query: func(url.Values) string { return "code=code-1&state=forged" }, wantCode: http.StatusBadRequest, wantBody: "missing or expired"},
 		{name: "no code", query: func(auth url.Values) string { return "state=" + url.QueryEscape(auth.Get("state")) }, wantCode: http.StatusBadRequest, wantBody: "did not include an authorization code"},
+		{name: "provider gone since the login began", arm: func(f *fakeIssuer) { f.Close() }, wantCode: http.StatusBadGateway, wantBody: "discovering OIDC provider"},
 		{name: "token exchange refused", arm: func(f *fakeIssuer) { f.refuse = true }, wantCode: http.StatusBadGateway, wantBody: "exchanging OIDC code"},
 		{name: "no ID token", arm: func(f *fakeIssuer) { f.noIDToken = true }, wantCode: http.StatusBadGateway, wantBody: "did not return an id_token"},
 		{name: "token for another client", claims: with(map[string]any{"aud": "someone-else"}), wantCode: http.StatusUnauthorized, wantBody: "verifying OIDC token"},
@@ -800,5 +802,19 @@ func TestEffectiveOIDCConfig_ClientSecretPostEnvVar(t *testing.T) {
 	t.Setenv("COLDARR_OIDC_CLIENT_SECRET_POST", "sometimes")
 	if got := s.effectiveOIDCConfig(); got.TokenAuthMethod != oidcTokenAuthClientBasic || !got.EnvLocked {
 		t.Fatalf("COLDARR_OIDC_CLIENT_SECRET_POST=sometimes: method %q, locked %v, want %q and locked", got.TokenAuthMethod, got.EnvLocked, oidcTokenAuthClientBasic)
+	}
+}
+
+// TestOIDCToken_UnreadableClaimsAreRefused: a token whose claims can't be
+// read says nothing about who it's for, so neither check that needs them
+// lets it through.
+func TestOIDCToken_UnreadableClaimsAreRefused(t *testing.T) {
+	unread := &oidc.IDToken{} // never verified, so it has no claims at all
+	if err := checkAuthorizedParty(unread, "coldarr"); err == nil || !strings.Contains(err.Error(), "reading OIDC token claims") {
+		t.Errorf("checkAuthorizedParty = %v, want the unreadable claims reported", err)
+	}
+	identity, err := oidcIdentityFromToken(t.Context(), nil, nil, unread, "groups")
+	if err == nil || !strings.Contains(err.Error(), "reading OIDC token claims") {
+		t.Errorf("oidcIdentityFromToken = %+v, %v, want the unreadable claims reported", identity, err)
 	}
 }

@@ -501,16 +501,35 @@ func TestDownloads_RemovalGuards(t *testing.T) {
 			skipped: true,
 		},
 		{
-			name: "another run holds the lock",
-			setup: func(t *testing.T, srv *downloadsTestServer) {
-				lock, err := mover.AcquireLock(srv.dir)
-				if err != nil {
-					t.Fatal(err)
-				}
-				t.Cleanup(func() { _ = lock.Release() })
-			},
+			name:    "another run holds the lock",
+			setup:   func(t *testing.T, srv *downloadsTestServer) { srv.holdLock(t) },
 			want:    "another apply is running",
 			skipped: true,
+		},
+		{
+			name: "an apply in flight",
+			setup: func(t *testing.T, srv *downloadsTestServer) {
+				srv.currentDownloadsRun = &downloadsRun{done: make(chan struct{}), progress: mover.Run[torrents.MoveEntry](&torrents.Executor{}, nil, nil, mover.Options{})}
+				srv.currentDownloadsRun.active.Store(true)
+			},
+			want:    "an apply is running, and removals wait until it&#39;s finished",
+			skipped: true,
+		},
+		{
+			// Something could be mid-import, or its library folder shared.
+			name:  "Radarr's queue unreadable",
+			setup: func(t *testing.T, srv *downloadsTestServer) { srv.radarr.breakPath("/api/v3/queue") },
+			want:  "GET /api/v3/queue: unexpected status 500",
+		},
+		{
+			name:  "Radarr's library unreadable",
+			setup: func(t *testing.T, srv *downloadsTestServer) { srv.radarr.breakPath("/api/v3/movie") },
+			want:  "library, needed to be sure no download shares a folder with it",
+		},
+		{
+			name:  "history unreadable",
+			setup: func(t *testing.T, srv *downloadsTestServer) { srv.breakHistory(t) },
+			want:  "parsing history",
 		},
 		{
 			name: "a drive failing its check",
@@ -631,6 +650,344 @@ func TestDownloads_ScheduledRunGuards(t *testing.T) {
 	}
 	if srv.qb.torrent("aaa").SavePath != srv.ssd {
 		t.Error("nothing moves while a drive fails its check")
+	}
+}
+
+// TestDownloads_ScheduledRunProblems: whatever stops the scheduled move is
+// either gone by the next tick - so this one is skipped, neither counted
+// nor notified - or needs someone to look, so it's both.
+func TestDownloads_ScheduledRunProblems(t *testing.T) {
+	for _, tt := range []struct {
+		name  string
+		setup func(t *testing.T, srv *downloadsTestServer)
+		// wantBody is in the failure notification; empty means skipped.
+		wantBody string
+	}{
+		{
+			name:     "history unreadable",
+			setup:    func(t *testing.T, srv *downloadsTestServer) { srv.breakHistory(t) },
+			wantBody: "parsing history",
+		},
+		{
+			name:     "Radarr's queue unreadable",
+			setup:    func(t *testing.T, srv *downloadsTestServer) { srv.radarr.breakPath("/api/v3/queue") },
+			wantBody: "reading radarr's queue",
+		},
+		{
+			name:  "Radarr can't say whether it's moving anything",
+			setup: func(t *testing.T, srv *downloadsTestServer) { srv.radarr.breakPath("/api/v3/command") },
+		},
+		{
+			name:  "another apply holds the lock",
+			setup: func(t *testing.T, srv *downloadsTestServer) { srv.holdLock(t) },
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			srv := newDownloadsTestServer(t)
+			apprise := newFakeApprise(t)
+			if err := srv.connStore.Set("apprise", secrets.Connection{URL: apprise.URL}); err != nil {
+				t.Fatal(err)
+			}
+			srv.qb.add(t, finishedDownload("aaa", "Linux.ISO", "manual", srv.ssd))
+			tt.setup(t, srv)
+
+			now := time.Now()
+			srv.runScheduledDownloadsPlan(now)
+			if posts := srv.qb.postedPaths(); len(posts) != 0 {
+				t.Errorf("qBittorrent was asked to do %v, want nothing", posts)
+			}
+			got := apprise.notifications()
+			counted := srv.taskState(taskRunTorrentPlan).LastRan.Equal(now)
+			if tt.wantBody == "" {
+				if len(got) != 0 || counted {
+					t.Errorf("want the tick skipped: notifications = %+v, counted = %v", got, counted)
+				}
+				return
+			}
+			if len(got) != 1 || got[0]["title"] != "Scheduled downloads move failed" || got[0]["type"] != "failure" || !strings.Contains(got[0]["body"], tt.wantBody) || !counted {
+				t.Errorf("want one failure naming %q, counted: notifications = %+v, counted = %v", tt.wantBody, got, counted)
+			}
+		})
+	}
+}
+
+// TestDownloads_ScheduledRunWarnings: what a plan warns about reaches the
+// notification, whether or not anything moved.
+func TestDownloads_ScheduledRunWarnings(t *testing.T) {
+	srv := newDownloadsTestServer(t)
+	apprise := newFakeApprise(t)
+	if err := srv.connStore.Set("apprise", secrets.Connection{URL: apprise.URL}); err != nil {
+		t.Fatal(err)
+	}
+	srv.cfg.Notifications.Verbose = true
+	srv.qb.addFetching(t, srv.ssd)
+
+	srv.runScheduledDownloadsPlan(time.Now())
+	got := apprise.notifications()
+	if len(got) != 1 || got[0]["title"] != "Scheduled downloads move: nothing to move" || got[0]["type"] != "warning" || !strings.Contains(got[0]["body"], "is held back on "+srv.ssd) {
+		t.Fatalf("notifications = %+v, want one warning naming the space held back", got)
+	}
+
+	// Now a move and a relabel, both refused by qBittorrent.
+	srv.qb.add(t, finishedDownload("aaa", "Linux.ISO", "manual", srv.ssd))
+	srv.qb.add(t, finishedDownload("bbb", "Parked.ISO", "manual", srv.seed))
+	srv.qb.mu.Lock()
+	srv.qb.failMoves, srv.qb.failLabels = true, true
+	srv.qb.mu.Unlock()
+	srv.runScheduledDownloadsPlan(time.Now())
+	waitDownloadsIdle(t, srv.Server)
+
+	// The two folders share a disk, so the space is held back on both.
+	got = waitForNotifications(t, apprise, 5)[1:]
+	summary := got[0]
+	if summary["title"] != "Scheduled downloads move finished" || summary["type"] != "warning" {
+		t.Errorf("summary = %+v, want a warning", summary)
+	}
+	for _, want := range []string{"moved 0, failed 1", "Relabeled 0 of 1 download(s) already on seed storage. Failed: giving Parked.ISO", "2 warning(s), see the Downloads page"} {
+		if !strings.Contains(summary["body"], want) {
+			t.Errorf("summary = %q, want %q in it", summary["body"], want)
+		}
+	}
+	if got[1]["title"] != "Failed to move Linux.ISO" || got[1]["type"] != "failure" || !strings.Contains(got[1]["body"], "Cannot make save path") {
+		t.Errorf("move item = %+v, want the failure with qBittorrent's reason", got[1])
+	}
+	for _, item := range got[2:] {
+		if item["title"] != "Downloads warning" || item["type"] != "warning" || !strings.Contains(item["body"], "is held back on") {
+			t.Errorf("warning item = %+v", item)
+		}
+	}
+
+	// The page says the same, until the result is old news.
+	status := srv.currentDownloadsApplyStatus()
+	if status.NoRun || status.MovedCount != 0 || status.FailedCount != 1 || !strings.Contains(status.Note, "Failed: giving Parked.ISO") {
+		t.Errorf("status = %+v, want one failed move and the failed relabel noted", status)
+	}
+	old := finishedResultTTL
+	finishedResultTTL = time.Millisecond
+	t.Cleanup(func() { finishedResultTTL = old })
+	time.Sleep(5 * time.Millisecond)
+	if status := srv.currentDownloadsApplyStatus(); !status.NoRun {
+		t.Errorf("status = %+v, want a result past its time hidden", status)
+	}
+}
+
+func TestDownloadsRun_Note(t *testing.T) {
+	run := &downloadsRun{}
+	run.active.Store(true)
+	if got := run.note(); got != "" {
+		t.Errorf("note with nothing to relabel = %q, want none", got)
+	}
+	run.relabels = 2
+	if got, want := run.note(), "Once the moves are done, 2 download(s) already on seed storage get the seed label."; got != want {
+		t.Errorf("note while moving = %q, want %q", got, want)
+	}
+	run.relabeled, run.relabelEr = 1, []string{"first", "second"}
+	if got, want := run.note(), "Relabeled 1 of 2 download(s) already on seed storage. Failed: first; second"; got != want {
+		t.Errorf("note once relabeling = %q, want %q", got, want)
+	}
+}
+
+// TestDownloads_PageSaysWhatsNotMoving: beside what's ready, the page
+// accounts for the rest - when the next one settles, what's on seed storage
+// but not relabeled, and the space downloads in progress will take.
+func TestDownloads_PageSaysWhatsNotMoving(t *testing.T) {
+	srv := newDownloadsTestServer(t)
+	srv.cfg.Torrents.SettleDays = 1
+	now := time.Now()
+	finished := func(hash, name, savePath string, hoursAgo int) fakeTorrent {
+		tor := finishedDownload(hash, name, "manual", savePath)
+		tor.CompletionOn = now.Add(-time.Duration(hoursAgo) * time.Hour).Unix()
+		return tor
+	}
+	srv.qb.add(t, finished("aaa", "Later.ISO", srv.ssd, 2))
+	srv.qb.add(t, finished("bbb", "Next.ISO", srv.ssd, 20))
+	srv.qb.add(t, finished("ccc", "Settled.ISO", srv.ssd, 30))
+	undated := finished("ddd", "Undated.ISO", srv.ssd, 0)
+	undated.CompletionOn = 0 // qBittorrent only knows how long it has seeded
+	srv.qb.add(t, undated)
+	parked := finished("eee", "Parked.ISO", srv.seed, 40)
+	parked.AutoTMM = true
+	srv.qb.add(t, parked)
+	srv.qb.addFetching(t, srv.ssd)
+
+	plan := srv.buildDownloadsPageData().Plan
+	if plan.Error != "" {
+		t.Fatal(plan.Error)
+	}
+	if want := (downloadCounts{Active: 1, Waiting: 2, Ready: 2, Parked: 1}); plan.Counts != want {
+		t.Errorf("counts = %+v, want %+v", plan.Counts, want)
+	}
+	if want := now.Add(4 * time.Hour).Format("2006-01-02 15:04"); plan.NextSettled != want {
+		t.Errorf("next settled = %q, want Next.ISO's %q", plan.NextSettled, want)
+	}
+	finishedAt := map[string]string{}
+	for _, m := range plan.Moves {
+		finishedAt[m.Name] = m.Finished
+	}
+	if finishedAt["Settled.ISO"] != "30 hours ago" || finishedAt["Undated.ISO"] != "-" {
+		t.Errorf("moves finished = %v, want Settled.ISO 30 hours ago and Undated.ISO unknown", finishedAt)
+	}
+	if len(plan.Held) != 1 || plan.Held[0].Name != "Parked.ISO" || plan.Held[0].State != "on seed storage" || !strings.Contains(plan.Held[0].Reason, "not relabeled yet: Automatic Torrent Management is on") {
+		t.Errorf("held = %+v, want Parked.ISO, saying why it isn't relabeled", plan.Held)
+	}
+	if len(plan.Usage) != 2 {
+		t.Fatalf("usage = %+v, want a row for each folder", plan.Usage)
+	}
+	for _, row := range plan.Usage {
+		if row.After <= row.Before {
+			t.Errorf("usage = %+v, want the space still to be written counted", row)
+		}
+	}
+	page := httptest.NewRecorder()
+	srv.handleDownloadsPage(page, httptest.NewRequest(http.MethodGet, "/downloads", nil))
+	for _, want := range []string{"The next one finishes settling at " + plan.NextSettled, "Projected usage", "on seed storage</span>"} {
+		if !strings.Contains(page.Body.String(), want) {
+			t.Errorf("page is missing %q", want)
+		}
+	}
+}
+
+// TestDownloads_RemovalKeepsWhatIsntImported: a download done seeding that
+// its importer hasn't imported stays, and the page says so.
+func TestDownloads_RemovalKeepsWhatIsntImported(t *testing.T) {
+	srv := doneSeedingServer(t, config.RemovalRemove)
+	srv.qb.add(t, finishedDownload("mmm", "Not.Imported", "movies", srv.seed))
+	srv.qb.trackers["mmm"] = []string{"tracker.example.org"}
+	if _, err := srv.scanTrackersNow(); err != nil {
+		t.Fatal(err)
+	}
+	page := httptest.NewRecorder()
+	srv.handleDownloadsPage(page, httptest.NewRequest(http.MethodGet, "/downloads", nil))
+	if body := page.Body.String(); !strings.Contains(body, "Done, but kept") || !strings.Contains(body, "done seeding, but Radarr hasn&#39;t imported it yet") {
+		t.Errorf("page should say why it's kept:\n%s", body)
+	}
+	if body := removeNow(t, srv); !strings.Contains(body, "Removed 2 download(s)") {
+		t.Errorf("remove now:\n%s", body)
+	}
+	if srv.qb.torrent("mmm").Hash == "" {
+		t.Error("Not.Imported was removed")
+	}
+}
+
+// TestScheduledExpireSeeds_ReportThatCantBeMade: a report that couldn't
+// check everything it needs is a failure, not an empty list.
+func TestScheduledExpireSeeds_ReportThatCantBeMade(t *testing.T) {
+	for _, path := range []string{"/api/v3/queue", "/api/v3/movie"} {
+		srv := doneSeedingServer(t, config.RemovalReport)
+		apprise := newFakeApprise(t)
+		if err := srv.connStore.Set("apprise", secrets.Connection{URL: apprise.URL}); err != nil {
+			t.Fatal(err)
+		}
+		srv.radarr.breakPath(path)
+		now := time.Now()
+		srv.runScheduledExpireSeeds(now)
+		got := apprise.notifications()
+		if len(got) != 1 || got[0]["title"] != "Checking finished seeds failed" || got[0]["type"] != "failure" || !strings.Contains(got[0]["body"], path) {
+			t.Errorf("%s failing: notifications = %+v, want one failure naming it", path, got)
+		}
+		if !srv.taskState(taskExpireSeeds).LastRan.Equal(now) {
+			t.Errorf("%s failing: the run should count", path)
+		}
+	}
+}
+
+// TestTick_ScansTrackersThenRemovesFinishedSeeds: with both due at once,
+// the scan goes first, so what it finds decides what's done seeding.
+func TestTick_ScansTrackersThenRemovesFinishedSeeds(t *testing.T) {
+	srv := newDownloadsTestServer(t)
+	apprise := newFakeApprise(t)
+	if err := srv.connStore.Set("apprise", secrets.Connection{URL: apprise.URL}); err != nil {
+		t.Fatal(err)
+	}
+	zero := 0
+	srv.cfg.Torrents.Seeding = config.SeedingConfig{MinSeedDays: 1, GraceDays: &zero}
+	srv.cfg.Torrents.Removal = config.RemovalConfig{Mode: config.RemovalRemove}
+	hourly := scheduler.Schedule{Enabled: true, Unit: scheduler.Hourly, Every: 1}
+	srv.cfg.Scheduler.ScanTrackers, srv.cfg.Scheduler.ExpireSeeds = hourly, hourly
+	srv.qb.add(t, finishedDownload("aaa", "Old.ISO", "seed", srv.seed))
+	srv.qb.trackers["aaa"] = []string{"tracker.example.org"}
+
+	now := time.Now()
+	srv.tick(now)
+	got := apprise.notifications()
+	if len(got) != 2 || got[0]["title"] != "Tracker scan finished" || got[1]["title"] != "Scheduled removal of finished seeds" || !strings.Contains(got[1]["body"], "removed 1 download(s)") {
+		t.Fatalf("notifications = %+v, want the scan, then the removal", got)
+	}
+	for _, task := range []string{taskScanTrackers, taskExpireSeeds} {
+		if !srv.taskState(task).LastRan.Equal(now) {
+			t.Errorf("%s should be recorded as run", task)
+		}
+	}
+}
+
+// TestDownloads_ApplyStartRefusals: anything that keeps a plan from being
+// carried out safely stops Move before qBittorrent is asked for anything,
+// and the page says what it was.
+func TestDownloads_ApplyStartRefusals(t *testing.T) {
+	for _, tt := range []struct {
+		name  string
+		setup func(t *testing.T, srv *downloadsTestServer)
+		want  string
+	}{
+		{
+			name:  "history unreadable",
+			setup: func(t *testing.T, srv *downloadsTestServer) { srv.breakHistory(t) },
+			want:  "parsing history",
+		},
+		{
+			name:  "Radarr's queue unreadable",
+			setup: func(t *testing.T, srv *downloadsTestServer) { srv.radarr.breakPath("/api/v3/queue") },
+			want:  "GET /api/v3/queue: unexpected status 500",
+		},
+		{
+			name:  "Radarr can't say whether it's moving anything",
+			setup: func(t *testing.T, srv *downloadsTestServer) { srv.radarr.breakPath("/api/v3/command") },
+			want:  "checking radarr for in-flight moves",
+		},
+		{
+			name: "a drive failing its check",
+			setup: func(t *testing.T, srv *downloadsTestServer) {
+				srv.cfg.Tiers[1].Paths = append(srv.cfg.Tiers[1].Paths, filepath.Join(srv.dir, "unplugged"))
+			},
+			want: "storage unavailable",
+		},
+		{
+			name:  "another apply holds the lock",
+			setup: func(t *testing.T, srv *downloadsTestServer) { srv.holdLock(t) },
+			want:  "another apply is already running",
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			srv := newDownloadsTestServer(t)
+			srv.qb.add(t, finishedDownload("aaa", "Linux.ISO", "manual", srv.ssd))
+			tt.setup(t, srv)
+
+			rec := serveForm(srv.handleDownloadsApplyStart, "/downloads/apply", nil)
+			if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), tt.want) || strings.Contains(rec.Body.String(), "Move these downloads") {
+				t.Errorf("apply = %d, want no plan and %q:\n%s", rec.Code, tt.want, rec.Body.String())
+			}
+			if posts := srv.qb.postedPaths(); len(posts) != 0 || srv.currentDownloadsRun != nil {
+				t.Errorf("a run started anyway: posts %v", posts)
+			}
+		})
+	}
+}
+
+// TestDownloads_PageShowsWhyThereIsNoPlan: the page itself opens either
+// way, with the reason where the plan would be.
+func TestDownloads_PageShowsWhyThereIsNoPlan(t *testing.T) {
+	for want, breakIt := range map[string]func(srv *downloadsTestServer){
+		"parsing history":                          func(srv *downloadsTestServer) { srv.breakHistory(t) },
+		"GET /api/v3/queue: unexpected status 500": func(srv *downloadsTestServer) { srv.radarr.breakPath("/api/v3/queue") },
+	} {
+		srv := newDownloadsTestServer(t)
+		srv.qb.add(t, finishedDownload("aaa", "Linux.ISO", "manual", srv.ssd))
+		breakIt(srv)
+		page := httptest.NewRecorder()
+		srv.handleDownloadsPage(page, httptest.NewRequest(http.MethodGet, "/downloads", nil))
+		if body := page.Body.String(); page.Code != http.StatusOK || !strings.Contains(body, want) || strings.Contains(body, "Move these downloads") {
+			t.Errorf("page = %d, want no plan and %q:\n%s", page.Code, want, body)
+		}
 	}
 }
 

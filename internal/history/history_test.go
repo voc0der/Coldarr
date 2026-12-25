@@ -209,3 +209,33 @@ func TestAppend_ReportsAFailedSave(t *testing.T) {
 		})
 	}
 }
+
+// TestAppend_UnencodableRecordLeavesTheFileAlone: JSON has no way to write
+// a year past 9999. A record carrying one is refused before the ledger on
+// disk is touched, so the cooldowns already recorded survive it.
+func TestAppend_UnencodableRecordLeavesTheFileAlone(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "history.json")
+	s, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if err := s.Append(Record{ArrApp: "radarr", ItemID: 1, Title: "Movie A", MovedAt: time.Now()}); err != nil {
+		t.Fatalf("Append: %v", err)
+	}
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("ReadFile: %v", err)
+	}
+
+	err = s.Append(Record{ArrApp: "radarr", ItemID: 2, Title: "Movie B", MovedAt: time.Date(10000, 1, 1, 0, 0, 0, 0, time.UTC)})
+	if err == nil || !strings.Contains(err.Error(), "encoding history") {
+		t.Fatalf("Append error = %v, want an encoding error", err)
+	}
+	after, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("ReadFile: %v", err)
+	}
+	if string(after) != string(before) {
+		t.Errorf("history on disk = %s, want it unchanged: %s", after, before)
+	}
+}

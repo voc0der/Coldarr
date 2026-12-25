@@ -5,10 +5,12 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/vocoder/coldarr/internal/history"
 	"github.com/vocoder/coldarr/internal/mover"
@@ -102,14 +104,18 @@ func (f *execQbit) written() []string {
 	return append([]string(nil), f.posts...)
 }
 
-// execFS answers Exists and Size from a map of path sizes.
-type execFS struct{ sizes map[string]int64 }
+// execFS answers Exists and Size from a map of path sizes, or fails with
+// existsErr or sizeErr.
+type execFS struct {
+	sizes              map[string]int64
+	existsErr, sizeErr error
+}
 
 func (f execFS) Exists(path string) (bool, error) {
 	_, ok := f.sizes[path]
-	return ok, nil
+	return ok, f.existsErr
 }
-func (f execFS) Size(path string) (int64, error) { return f.sizes[path], nil }
+func (f execFS) Size(path string) (int64, error) { return f.sizes[path], f.sizeErr }
 
 // seeding is one member of the test album's cross-seed pair.
 func seeding(hash, savePath string) execTorrent {
@@ -122,6 +128,20 @@ func testEntry() MoveEntry {
 		FromPath: "/downloads", ContentPath: "/downloads/Album",
 		Location: "/seed/music", NewContentPath: "/seed/music/Album", ToPath: "/seed",
 	}
+}
+
+// unwritableLog is a download log whose every save fails.
+func unwritableLog(t *testing.T) *history.DownloadLog {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "downloads.json")
+	if err := os.Mkdir(path+".tmp", 0o750); err != nil {
+		t.Fatal(err)
+	}
+	log, err := history.LoadDownloadLog(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return log
 }
 
 func newExecutor(t *testing.T, qb *execQbit, fs execFS) (*Executor, *history.DownloadLog) {
@@ -194,6 +214,71 @@ func TestExecutor_MoveFailures(t *testing.T) {
 	}
 	if x.Rejected(errors.New("connection reset mid-request")) {
 		t.Error("an answer lost to the network is ambiguous, never a refusal")
+	}
+}
+
+// TestExecutor_MoveNeedsAutoTMMOff: with Automatic Torrent Management still
+// on, qBittorrent would put the files straight back. If it can't be
+// switched off the move isn't asked for, and the reason is kept.
+func TestExecutor_MoveNeedsAutoTMMOff(t *testing.T) {
+	qb := newExecQbit(t, seeding("a", "/downloads"), seeding("b", "/downloads"))
+	qb.failPath, qb.failCode = "/api/v2/torrents/setAutoManagement", http.StatusInternalServerError
+	x, _ := newExecutor(t, qb, execFS{})
+	e := testEntry()
+	e.DisableAutoTMM = []string{"a"}
+
+	err := x.Move(e)
+	if err == nil || !x.Rejected(err) || !strings.Contains(err.Error(), "switching off Automatic Torrent Management for Album") {
+		t.Fatalf("Move error = %v, want the move skipped", err)
+	}
+	if errors.Is(err, mover.ErrMoveFailed) {
+		t.Error("a skipped move never started, so it can't have failed partway")
+	}
+	var status *qbit.StatusError
+	if !errors.As(err, &status) || status.Code != http.StatusInternalServerError {
+		t.Errorf("Move error = %v, want qBittorrent's own answer still inside it", err)
+	}
+	for _, w := range qb.written() {
+		if strings.HasPrefix(w, "setLocation") {
+			t.Errorf("a skipped move was asked for: %s", w)
+		}
+	}
+}
+
+// TestExecutor_ConfirmLanded_UnreadableDestination: a landing Coldarr can't
+// look at isn't confirmed, but isn't a failure either - the drive may
+// answer on the next look.
+func TestExecutor_ConfirmLanded_UnreadableDestination(t *testing.T) {
+	qb := newExecQbit(t, seeding("a", "/seed/music"), seeding("b", "/seed/music"))
+	sizes := map[string]int64{"/seed/music/Album": 1000}
+	for want, fs := range map[string]execFS{
+		"checking /seed/music/Album: input/output error": {sizes: sizes, existsErr: errors.New("input/output error")},
+		"sizing /seed/music/Album: input/output error":   {sizes: sizes, sizeErr: errors.New("input/output error")},
+	} {
+		x, _ := newExecutor(t, qb, fs)
+		landed, _, err := x.ConfirmLanded(testEntry())
+		if landed || err == nil || errors.Is(err, mover.ErrMoveFailed) || err.Error() != want {
+			t.Errorf("ConfirmLanded = %v, %v; want not yet: %q", landed, err, want)
+		}
+	}
+}
+
+// TestExecutor_LandedRecordsWhen covers the two halves of the record: the
+// time it carries, and that a move it couldn't be written for says so.
+func TestExecutor_LandedRecordsWhen(t *testing.T) {
+	qb := newExecQbit(t, seeding("a", "/seed/music"), seeding("b", "/seed/music"))
+	x, log := newExecutor(t, qb, execFS{})
+	x.Now = func() time.Time { return now }
+	if _, err := x.Landed(testEntry(), "/seed/music/Album"); err != nil {
+		t.Fatalf("Landed: %v", err)
+	}
+	if ev := log.Recent(1); len(ev) != 1 || !ev[0].At.Equal(now) {
+		t.Errorf("logged = %+v, want it dated %v", ev, now)
+	}
+
+	x.Log = unwritableLog(t)
+	if _, err := x.Landed(testEntry(), "/seed/music/Album"); err == nil || !strings.Contains(err.Error(), "moved, but recording it failed") {
+		t.Errorf("Landed with an unwritable log = %v, want the move acknowledged and the failure reported", err)
 	}
 }
 
