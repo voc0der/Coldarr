@@ -211,35 +211,27 @@ its existing text instead.
 
 ## Coverage
 
-The coverage badge in [README.md](https://github.com/voc0der/Coldarr/blob/main/README.md) is a static shields.io badge -
-there is deliberately no CI job computing it. That means the number is only
-as current as the last person who refreshed it, so refresh it in the same PR
-as any change that moves coverage: new tests, a new package, or a chunk of
-untested code.
+Statement coverage must be 100%. CI runs the tests through
+`scripts/coverage.sh --check`, which fails a PR while any statement is
+uncovered and lists what no test ran, so a change needs tests for all the code
+it adds. Run the same thing locally before you open a PR:
 
 ```sh
-scripts/coverage.sh
+scripts/coverage.sh --check
 ```
 
-That runs `go test ./... -covermode=atomic -coverprofile=coverage.out`, reads
-the total out of `go tool cover -func`, picks the shields.io colour band for
-it, and rewrites the badge URL in `README.md` in place. Commit the README
-change along with the rest of your work. `coverage.out` is gitignored - it
+That runs `go test ./... -race -covermode=atomic -coverprofile=coverage.out` and
+looks for uncovered blocks in the profile itself, because the total
+`go tool cover -func` prints is rounded. `coverage.out` is gitignored - it
 stays behind so you can dig into what's actually uncovered:
 
 ```sh
 go tool cover -html=coverage.out
 ```
 
-To find out whether the badge is stale without touching the file - worth a
-run before you open a PR:
-
-```sh
-scripts/coverage.sh --check
-```
-
-It exits non-zero and prints both the current and the correct badge URL if
-they differ.
+The coverage badge in [README.md](https://github.com/voc0der/Coldarr/blob/main/README.md) is a static shields.io badge.
+`--check` also fails if it is stale, and prints both the current and the correct
+URL. Without `--check`, the script rewrites the badge in place instead.
 
 The number is whole-module statement coverage from each package's own tests:
 code counts as covered only when a test in its own package runs it. Don't

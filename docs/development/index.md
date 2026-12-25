@@ -22,13 +22,12 @@ these checks as well:
 go build ./...
 go vet ./...
 gofmt -l .          # should print nothing
-go test ./... -race
+scripts/coverage.sh --check   # go test ./... -race, at 100% coverage
 go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0 run ./...
 ```
 
-Coverage is not part of that list and is not computed by CI - the README
-badge is static, refreshed locally with `scripts/coverage.sh` when a change
-moves the number. See [Contributing](contributing.md#coverage).
+Statement coverage must be 100%: the coverage script fails, in CI too, while any
+statement is uncovered. See [Contributing](contributing.md#coverage).
 
 Every package has tests, including `cmd/coldarr` (run through its real
 command line) and the `internal/webui` handlers (driven with `httptest`

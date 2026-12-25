@@ -1,13 +1,16 @@
 #!/usr/bin/env bash
 #
-# Recompute test coverage and refresh the coverage badge in README.md.
+# Run the tests, require 100% statement coverage, and refresh the coverage
+# badge in README.md.
 #
-# Coldarr has no CI coverage job on purpose - the badge is a plain static
-# shields.io badge whose number lives in README.md, and this script is what
-# keeps that number honest. Run it whenever a change moves coverage.
+# CI runs this with --check as its test step, so a pull request fails while any
+# statement is uncovered. The badge is a plain static shields.io badge whose
+# number lives in README.md.
 #
 #   scripts/coverage.sh           recompute and rewrite the README badge
 #   scripts/coverage.sh --check   recompute and fail if the badge is stale
+#
+# Both fail below 100%, and list what no test ran.
 #
 # Leaves the profile at coverage.out (gitignored) so you can drill in with:
 #   go tool cover -html=coverage.out
@@ -26,7 +29,16 @@ case "${1:-}" in
 		;;
 esac
 
-go test ./... -covermode=atomic -coverprofile=coverage.out
+go test ./... -race -covermode=atomic -coverprofile=coverage.out
+
+# Read the profile itself: the total below is rounded, so it can say 100.0%
+# with a statement still uncovered.
+uncovered=$(awk 'NR > 1 && $2 > 0 && $3 == 0 {print "  " $1}' coverage.out)
+if [ -n "$uncovered" ]; then
+	echo "coverage: 100% is required, and no test ran these blocks:" >&2
+	echo "$uncovered" >&2
+	exit 1
+fi
 
 pct=$(go tool cover -func=coverage.out | awk '/^total:/ {print $3}')
 pct=${pct%\%}

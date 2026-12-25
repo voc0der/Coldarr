@@ -36,8 +36,9 @@ jobs:
             exit 1
           fi
 
-      - name: Test
-        run: go test ./... -race
+      # go test ./... -race, failing below 100% statement coverage.
+      - name: Test and coverage
+        run: scripts/coverage.sh --check
 
   lint:
     runs-on: ubuntu-latest
