@@ -1,0 +1,85 @@
+{% extends "layout.html" %}
+{% import "icons.html" as icon %}
+{% block title %}Connections{% endblock %}
+{% block content %}
+{% include "partials/settings_subnav.html" %}
+<h1>Connections</h1>
+<p class="muted">Coldarr never moves files itself - it asks Radarr/Sonarr to relocate library items, and qBittorrent to relocate downloads. Jellyfin, if enabled, gets a refresh after moves, and anything a Jellyfin user has marked Favorite is kept on hot storage - never moved to cold, and moved back if it's already there.</p>
+
+{% include "partials/outcome.html" %}
+
+{% for row in rows %}
+{% let app = row.app %}
+<div class="card">
+  <h2 style="margin-top:0">{{ app }}</h2>
+  {% if let Some(hint) = row.hint() %}<p class="hint">{{ hint }}</p>{% endif %}
+
+  {% if row.locked %}
+  <p class="hint">This connection is set via the {% for var in row.env_vars() %}{% if !loop.first %} / {% endif %}<code>{{ var }}</code>{% endfor %} environment variable(s) and can't be edited here while those are set. You can still test it below.</p>
+  <p>URL: <span class="mono">{{ row.conn.url }}</span> &nbsp; API key: {% if !row.conn.api_key.is_empty() %}<span class="badge badge-ok">{{ icon::check_circle() }} set</span>{% else %}<span class="badge badge-muted">{{ icon::minus_circle() }} not set</span>{% endif %}{% if row.uses_login() %} &nbsp; Login: {% if !row.conn.username.is_empty() %}<span class="mono">{{ row.conn.username }}</span>{% else %}<span class="badge badge-muted">{{ icon::minus_circle() }} none</span>{% endif %}{% endif %}</p>
+  <div class="btn-row">
+    <button class="btn" hx-post="/settings/connections/{{ app }}/test" hx-target="#test-{{ app }}" hx-swap="innerHTML">{{ icon::connections() }} Test connection</button>
+  </div>
+  <div id="test-{{ app }}"></div>
+
+  {% else %}
+  <form class="stacked" method="post" action="/settings/connections/{{ app }}">
+    <div>
+      <label for="url-{{ app }}">URL</label>
+      <input type="url" id="url-{{ app }}" name="url" placeholder="http://{{ app }}:{{ row.port() }}" value="{{ row.conn.url }}">
+    </div>
+    <div>
+      <label for="key-{{ app }}">API key{% if row.uses_login() %} <span class="hint">(optional - qBittorrent 5.2+)</span>{% endif %}</label>
+      <input type="password" id="key-{{ app }}" name="api_key" placeholder="{% if !row.conn.api_key.is_empty() %}(unchanged - leave blank to keep it for this URL){% else %}API key{% endif %}">
+      {% if row.uses_login() && !row.conn.api_key.is_empty() %}
+      <div class="checkbox-row">
+        <input type="checkbox" id="clear-key-{{ app }}" name="clear_api_key">
+        <label for="clear-key-{{ app }}" style="font-weight:400">Forget the saved API key</label>
+      </div>
+      {% endif %}
+    </div>
+    {% if row.uses_login() %}
+    <div>
+      <label for="user-{{ app }}">Username <span class="hint">(optional)</span></label>
+      <input type="text" id="user-{{ app }}" name="username" value="{{ row.conn.username }}" autocomplete="off">
+    </div>
+    <div>
+      <label for="pass-{{ app }}">Password</label>
+      <input type="password" id="pass-{{ app }}" name="password" autocomplete="new-password" placeholder="{% if !row.conn.password.is_empty() %}(unchanged - leave blank to keep it for this URL){% else %}Password{% endif %}">
+      <p class="hint">An API key, a WebUI username and password, or neither if qBittorrent skips authentication for Coldarr's address (Options &gt; WebUI). Leave the username blank to sign in without one.</p>
+    </div>
+    {% endif %}
+    {% if *app == "jellyfin" %}
+    <div class="checkbox-row">
+      <input type="checkbox" id="enabled-{{ app }}" name="enabled" {% if row.conn.enabled %}checked{% endif %}>
+      <label for="enabled-{{ app }}" style="font-weight:400">Enabled (refresh library after moves, and keep anyone's Favorites on hot storage)</label>
+    </div>
+    {% endif %}
+    <div class="btn-row">
+      <button type="submit" class="btn btn-primary">Save</button>
+      <button type="button" class="btn" hx-post="/settings/connections/{{ app }}/test" hx-include="closest form" hx-target="#test-{{ app }}" hx-swap="innerHTML">{{ icon::connections() }} Test connection</button>
+    </div>
+  </form>
+  {% if !row.conn.url.is_empty() || !row.conn.api_key.is_empty() %}
+  <form method="post" action="/settings/connections/{{ app }}/delete" onsubmit="return confirm('Remove the stored {{ app }} connection?')" style="margin-top:0.5rem">
+    <button type="submit" class="btn btn-danger">{{ icon::trash() }} Remove</button>
+  </form>
+  {% endif %}
+  <div id="test-{{ app }}"></div>
+  {% endif %}
+
+  {% if row.has_links() %}
+  <form class="stacked" method="post" action="/settings/connections/{{ app }}/external-url" style="margin-top:0.75rem">
+    <div>
+      <label for="ext-{{ app }}">External URL <span class="hint">(optional)</span></label>
+      <input type="url" id="ext-{{ app }}" name="external_url" placeholder="https://{{ app }}.mydomain.com" value="{{ row.external_url }}">
+    </div>
+    <p class="hint">Used only to build clickable links to this item in {{ app }} from the Plan/History pages' Links column - e.g. a public hostname your reverse proxy exposes instead of the URL above. Left blank, links fall back to the URL above. This address doesn't need to be reachable from Coldarr itself, only from your browser - so it's fine if it sits behind something like Authelia/Authentik that would bounce an unauthenticated request.</p>
+    <div class="btn-row">
+      <button type="submit" class="btn">Save external URL</button>
+    </div>
+  </form>
+  {% endif %}
+</div>
+{% endfor %}
+{% endblock %}

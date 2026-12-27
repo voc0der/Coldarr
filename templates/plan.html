@@ -1,0 +1,56 @@
+{% extends "layout.html" %}
+{% import "icons.html" as icon %}
+{% block title %}Plan{% endblock %}
+{% block content %}
+<h1>Plan</h1>
+
+{% if let Some(run) = run %}
+<h2>{% if run.running %}Applying{% else %}Last apply result{% endif %}</h2>
+{{ run|safe }}
+{% endif %}
+
+{% match preview %}
+{% when Some(Err(error)) %}
+{# A refused plan is only the refusal: there is nothing to preview or apply. #}
+<div class="alert alert-error">{{ error|fmt("{:#}") }}</div>
+{% when Some(Ok(plan)) %}
+<p class="muted">This is a dry run - nothing moves until you click Apply.</p>
+
+{% if plan.entries.is_empty() %}
+<div class="card empty-state">
+  {{ icon::check_circle() }}
+  <div class="title">Nothing to move</div>
+  <p class="muted">No cold-eligible items found on hot storage with room to accept them.</p>
+</div>
+{% else %}
+<div class="card overflow-table">
+<table>
+<thead><tr><th>Title</th><th>Links</th><th>Type</th><th>Size</th><th>From</th><th>To</th><th>Score</th><th>Why</th></tr></thead>
+<tbody>
+{% for (entry, links) in plan.entries %}
+<tr><td>{{ entry.item.title }}</td><td>{{ icon::links(links) }}</td><td>{{ entry.item.media_type }}</td><td>{{ entry.item.size_bytes|gb }}</td><td class="mono">{{ entry.from_tier }} ({{ entry.from_path }})</td><td class="mono">{{ entry.to_tier }} ({{ entry.to_path }})</td><td>{{ entry.score|fmt("{:.1}") }}</td><td class="muted">{{ crate::scoring::first_reason(&entry.reasons) }}</td></tr>
+{% endfor %}
+</tbody>
+</table>
+<p><strong>{{ plan.entries.len() }} item(s), {{ plan.total_size }} total</strong></p>
+</div>
+
+<form method="post" action="/plan/apply" onsubmit="return confirm('Proceed with {{ plan.entries.len() }} move(s)? Coldarr will ask Radarr/Sonarr to relocate these items now - one at a time per destination drive, so this can take a while for large plans.')">
+  <button type="submit" class="btn btn-primary">{{ icon::play() }} Apply this plan</button>
+</form>
+{% endif %}
+
+{% let usage = &plan.usage %}
+{% include "partials/projected_usage.html" %}
+
+{% if !plan.warnings.is_empty() %}
+<h2>Warnings</h2>
+<div class="card">
+<ul>
+{% for warning in plan.warnings %}<li>{{ warning }}</li>{% endfor %}
+</ul>
+</div>
+{% endif %}
+{% when None %}
+{% endmatch %}
+{% endblock %}

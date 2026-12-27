@@ -11,17 +11,22 @@
 #   docker run --rm --device /dev/fuse --cap-add SYS_ADMIN \
 #     --security-opt apparmor=unconfined -p 127.0.0.1:18478:8478 coldarr-gallery
 
-FROM golang:1.27-alpine AS builder
+FROM rust:1.100-alpine AS coldarr
+RUN apk add --no-cache cmake gcc make musl-dev
 WORKDIR /src
-
-COPY go.mod go.sum ./
-RUN go mod download
-COPY cmd/ cmd/
-COPY internal/ internal/
+# The dependencies alone, so that a change to Coldarr doesn't build them again.
+COPY Cargo.toml Cargo.lock build.rs ./
+RUN mkdir src && touch src/lib.rs && echo 'fn main() {}' > src/main.rs \
+  && cargo build --release --locked --bin coldarr && rm -r src
+COPY src/ src/
+COPY templates/ templates/
+COPY static/ static/
 ARG VERSION=dev
-RUN CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" -o /out/coldarr ./cmd/coldarr
+RUN touch src/lib.rs src/main.rs \
+  && COLDARR_VERSION="${VERSION}" cargo build --release --locked --bin coldarr
 
-WORKDIR /src/tools/gallery
+FROM golang:1.27-alpine AS gallery
+WORKDIR /src
 COPY tools/gallery/go.mod tools/gallery/go.sum ./
 RUN go mod download
 COPY tools/gallery/*.go ./
@@ -29,7 +34,8 @@ RUN CGO_ENABLED=0 go build -trimpath -o /out/gallery .
 
 FROM alpine:3.25
 RUN apk add --no-cache ca-certificates curl tzdata
-COPY --from=builder /out/coldarr /out/gallery /usr/local/bin/
+COPY --from=coldarr /src/target/release/coldarr /usr/local/bin/
+COPY --from=gallery /out/gallery /usr/local/bin/
 COPY tools/gallery/fixture.yaml tools/gallery/coldarr.yaml tools/gallery/entrypoint.sh /gallery/
 RUN chmod +x /gallery/entrypoint.sh
 

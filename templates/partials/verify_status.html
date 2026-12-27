@@ -1,0 +1,48 @@
+{% import "icons.html" as icon %}
+<div id="verify-status" {% if running %}hx-get="/history/verify/status/partial" hx-trigger="every 2s" hx-swap="outerHTML"{% endif %}>
+<div class="card">
+<p>
+  {% if running %}<span class="badge badge-warn">{{ icon::loader() }} checking...</span>{% else %}<span class="badge badge-ok">{{ icon::check_circle() }} finished</span>{% endif %}
+  &nbsp; {{ matched }} match, {{ mismatched }} mismatched
+  &nbsp; <span class="badge badge-muted">{% if complete %}complete check{% else %}quick check{% endif %}</span>
+</p>
+</div>
+<div class="card overflow-table">
+<table>
+<thead><tr><th>Title</th><th>App</th><th>Moved</th><th>Recorded size</th><th>{% if complete %}On disk{% else %}Current size{% endif %}</th>{% if complete %}<th>Radarr/Sonarr reports</th>{% endif %}<th>Status</th></tr></thead>
+<tbody>
+{% for entry in entries %}
+<tr>
+  <td>{{ entry.record.title }}</td>
+  <td>{{ entry.record.arr_app }}</td>
+  <td>{{ entry.record.moved_at|minute }}</td>
+  <td>{{ entry.record.size_bytes|gb }}</td>
+  {% if let Outcome::Measured(measured) = entry.outcome %}
+  <td>{{ measured.size|gb }}</td>
+  {% if complete %}<td>{% if let Some(size) = measured.arr_size %}{{ size|gb }}{% endif %}</td>{% endif %}
+  {% else %}
+  <td></td>
+  {% if complete %}<td></td>{% endif %}
+  {% endif %}
+  <td>
+    {% match entry.outcome %}
+    {% when Outcome::Checking %}<span class="badge badge-muted">{{ icon::loader() }} checking</span>
+    {% when Outcome::Failed(error) %}<span class="badge badge-danger">{{ icon::x_circle() }} error: {{ error }}</span>
+    {% when Outcome::Gone %}<span class="badge badge-muted">{{ icon::minus_circle() }} unknown</span>
+    {% when Outcome::Measured(_) %}
+    {% endmatch %}
+    {% match entry.verdict() %}
+    {% when Some(Verdict::Match) %}<span class="badge badge-ok">{{ icon::check_circle() }} match</span>
+    {% when Some(Verdict::Grew) %}<span class="badge badge-danger">{{ icon::alert_triangle() }} grew</span>
+    {% when Some(Verdict::Shrank) %}<span class="badge badge-danger">{{ icon::alert_triangle() }} shrank</span>
+    {% when None %}
+    {% endmatch %}
+    {% let note = entry.note() %}
+    {% if !note.is_empty() %}<div class="muted">{{ note }}</div>{% endif %}
+  </td>
+</tr>
+{% endfor %}
+</tbody>
+</table>
+</div>
+</div>

@@ -1,16 +1,32 @@
 # syntax=docker/dockerfile:1
 
-FROM golang:1.27-alpine AS builder
+# Builds run on the machine's own architecture and cross-compile for the image's,
+# which is far quicker than compiling under emulation.
+FROM --platform=$BUILDPLATFORM tonistiigi/xx:1.10.0 AS xx
+
+FROM --platform=$BUILDPLATFORM rust:1.100-alpine AS builder
+COPY --from=xx / /
+# clang and lld build and link the C parts of aws-lc for any architecture.
+RUN apk add --no-cache clang lld cmake make
 WORKDIR /src
 
-COPY go.mod go.sum ./
-RUN go mod download
+ARG TARGETPLATFORM
+RUN xx-apk add --no-cache gcc musl-dev
 
-COPY cmd/ cmd/
-COPY internal/ internal/
+# The dependencies alone, so that a change to Coldarr doesn't build them again.
+COPY Cargo.toml Cargo.lock build.rs ./
+RUN mkdir src && touch src/lib.rs && echo 'fn main() {}' > src/main.rs \
+  && xx-cargo build --release --locked --bin coldarr && rm -r src
+
+COPY src/ src/
+COPY templates/ templates/
+COPY static/ static/
 
 ARG VERSION=dev
-RUN CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" -o /out/coldarr ./cmd/coldarr
+RUN touch src/lib.rs src/main.rs \
+  && COLDARR_VERSION="${VERSION}" xx-cargo build --release --locked --bin coldarr \
+  && install -D "target/$(xx-cargo --print-target-triple)/release/coldarr" /out/coldarr \
+  && xx-verify --static /out/coldarr
 
 FROM alpine:3.25
 

@@ -1,0 +1,5 @@
+{% import "icons.html" as icon %}
+{% match self.0 %}
+{% when Err(error) %}<p class="badge badge-danger">{{ icon::x_circle() }} Failed: {{ error|fmt("{:#}") }}</p>
+{% when Ok(worked) %}<p class="badge badge-ok">{{ icon::check_circle() }} {{ worked }}</p>
+{% endmatch %}

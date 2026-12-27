@@ -15,22 +15,24 @@ concurrency:
 
 jobs:
   scan:
-    name: Go and JavaScript
+    name: Rust and JavaScript
     runs-on: ubuntu-26.04
     timeout-minutes: 30
     env:
       COLDARR_CODEQL_HOME: ${{ github.workspace }}/../.coldarr-codeql
-      GOTOOLCHAIN: local
-      GOTELEMETRY: 'off'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: go.mod
-          cache: false
+      # The Rust that builds the release image: the Dockerfile's rust tag. The
+      # extractor also reads the standard library's source.
+      - name: Install the release image's Rust
+        run: |
+          version="$(sed -n 's/^FROM .*rust:\([0-9][0-9.]*\).*/\1/p' Dockerfile)"
+          test -n "$version"
+          rustup toolchain install "$version" --profile minimal --component rust-src
+          rustup default "$version"
 
       # Ubuntu denies capabilities in unprivileged user namespaces, so bwrap
       # can't set up its network namespace. Ubuntu's profile allows bwrap itself
@@ -46,15 +48,15 @@ jobs:
       - name: Test the scan harness
         run: python3 -m unittest discover -s dev/codeql -p 'test_*.py' -v
 
-      - name: Prepare Go dependencies
-        run: go mod download
+      - name: Prepare Rust dependencies
+        run: cargo fetch --locked
 
       - name: Install the latest CodeQL bundle
         run: python3 dev/codeql/scan.py install
 
       # Unsuppressed findings fail, as do setup, extraction and analysis errors.
       # The harness prints counts, while detailed results remain on this runner.
-      - name: Scan Go and JavaScript without network access
+      - name: Scan Rust and JavaScript without network access
         run: python3 dev/codeql/scan.py scan --fail-on-findings
 
       - name: Remove private scan data

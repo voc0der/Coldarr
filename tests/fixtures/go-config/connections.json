@@ -1,0 +1,10 @@
+{
+  "qbittorrent": {
+    "nonce": "LNq7YzYjvKioGjFE",
+    "ciphertext": "uyfgSvkrLxBK54FcFrQpHOw9ZiM01QeTemAjlnOlkAQ1t6m1ZpPAc7ib09rc2Wkha9G4DV7GhWGXV1JLO6iHhMvz3PDHw+I+lzrJEgzcTqO5UuIl/WU51XZnYVrJ0mK/UM70aP7vO5qFzCP6Y7EnSissivJ39HQVoMJU9o2zTn8jQxFRqRgCmT+KDejy6djsV+myPHbO5yAu2Aio2/TPyrHh/5Cuqt7Gnw=="
+  },
+  "radarr": {
+    "nonce": "0ZVbFFjHrWZu5kNt",
+    "ciphertext": "rsLAYPDkrFPlm2P8dGXkX7ehnD00Re0kOXw3vj+/E5VCoMFOadMOKV8Zw+gMSRdTKOBi8osdgL6PKsCsgwMDAe/aUsRl1g6Hy0IX9wxHsFKHO02IUJgyZIzKZMe+TwV1BAFcUW0cNrXJvmOLAExNDCngn/AKsXPYSF5p8v28AcURe8AYQTY82WPNdcg3ig=="
+  }
+}

@@ -1,0 +1,13 @@
+{% if !usage.is_empty() %}
+<h2>Projected usage</h2>
+<div class="card overflow-table">
+<table>
+<thead><tr><th>Tier</th><th>Path</th><th>Before</th><th>After</th></tr></thead>
+<tbody>
+{% for change in usage %}
+<tr><td>{{ change.tier }}</td><td class="mono">{{ change.path }}</td><td>{{ change.before|pct }}</td><td>{{ change.after|pct }}</td></tr>
+{% endfor %}
+</tbody>
+</table>
+</div>
+{% endif %}

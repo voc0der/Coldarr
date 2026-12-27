@@ -1,0 +1,35 @@
+{% extends "layout.html" %}
+{% import "icons.html" as icon %}
+{% block title %}Scheduler{% endblock %}
+{% block content %}
+{% include "partials/settings_subnav.html" %}
+<h1>Scheduler</h1>
+<p class="muted">Coldarr can run these tasks on its own. All are off until you turn them on below. Coldarr remembers when each task last ran, so restarting it or saving a schedule never changes when a task next runs, and never starts one. A run that comes due while Coldarr is down is skipped, not made up when it starts again.</p>
+
+{% if let Some(saved) = saved %}<div class="alert alert-ok">{{ saved }}</div>{% endif %}
+
+<div class="card scheduler-omit-card">
+  <h2 id="weekly-omit-days-heading" style="margin-top:0">Weekly Omit Days</h2>
+  <p class="hint">Coldarr won't start any scheduled task on these days. Manual actions still work. Days use the server's local time.</p>
+  {% if let Some(error) = omit_error %}<div class="alert alert-error">{{ error|fmt("{:#}") }}</div>{% endif %}
+  <form class="stacked" method="post" action="/settings/scheduler/omit-days">
+    <div class="weekday-picker" role="group" aria-labelledby="weekly-omit-days-heading">
+      {% for (day, checked) in omit_days %}
+      <label class="weekday-option">
+        <input type="checkbox" name="omit_days" value="{{ day }}" {% if *checked %}checked{% endif %}>
+        <span>{{ day.as_str()|capitalize }}</span>
+      </label>
+      {% endfor %}
+    </div>
+    <div class="btn-row">
+      <button type="submit" class="btn btn-primary">Save omit days</button>
+    </div>
+  </form>
+</div>
+
+{% for form in library %}{% include "partials/schedule_form.html" %}{% endfor %}
+{% if nav.downloads %}
+<h2>Downloads</h2>
+{% for form in downloads %}{% include "partials/schedule_form.html" %}{% endfor %}
+{% endif %}
+{% endblock %}

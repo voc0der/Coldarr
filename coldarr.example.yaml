@@ -91,7 +91,7 @@ policy:
   # toward cold storage.
   low_priority_quality_profiles: []
 
-  # Minimum score (see internal/scoring) an item needs to be considered
+  # Minimum score (see src/scoring.rs) an item needs to be considered
   # a cold candidate. Raise this to be more conservative about what
   # moves, lower it to move things more aggressively.
   cold_score_threshold: 40

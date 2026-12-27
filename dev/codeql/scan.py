@@ -16,13 +16,15 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+from urllib.parse import unquote
 
 
 ROOT = Path(__file__).resolve().parents[2]
 ARCHIVE = "codeql-bundle-linux64.tar.zst"
 LATEST_RELEASE_URL = "https://api.github.com/repos/github/codeql-action/releases/latest"
-LANGUAGES = ("go", "javascript")
-GO_PACKAGES = "./cmd/... ./internal/..."
+LANGUAGES = ("rust", "javascript")
+# Leaves out #[cfg(test)] code, as snapshot() does whole files of tests.
+EXTRACTOR_OPTIONS = {"rust": ["--extractor-option=cargo_cfg_overrides=-test"]}
 
 
 def run(command, **kwargs):
@@ -148,6 +150,8 @@ def snapshot(destination):
         relative = Path(os.fsdecode(raw))
         if relative.parts[0] in {".git", "data", "node_modules", "vendor", "coverage", "site", "config"}:
             continue
+        if "tests" in relative.parts or relative.name.endswith("tests.rs"):
+            continue  # Test code, whose passwords and keys are made up.
         source = ROOT / relative
         # Refuse symlinks, including parent-directory symlinks, rather than copying
         # a local secret or silently leaving source out of the scan.
@@ -168,21 +172,25 @@ def snapshot(destination):
     return files
 
 
+def rust_toolchain():
+    """The selected Rust toolchain, and the crates Cargo has already downloaded."""
+    sysroot = Path(run(["rustc", "--print", "sysroot"], cwd=ROOT, stdout=subprocess.PIPE, text=True).stdout.strip())
+    if not (sysroot / "bin/cargo").is_file():
+        raise RuntimeError(f"Cargo is missing from Rust's toolchain in {sysroot}.")
+    if not (sysroot / "lib/rustlib/src/rust/library").is_dir():
+        raise RuntimeError("Rust's standard library source is missing. Run rustup component add rust-src during setup.")
+    registry = Path(os.environ.get("CARGO_HOME", Path.home() / ".cargo")) / "registry"
+    if not registry.is_dir():
+        raise RuntimeError("Cargo's registry cache is missing. Run cargo fetch --locked during setup.")
+    return sysroot, registry
+
+
 def sandbox(state, work, command, version):
     """No host home, credentials, sockets, or network; no unsandboxed fallback."""
     if not shutil.which("bwrap"):
         raise RuntimeError("Install bubblewrap (bwrap); scans require its network isolation.")
-    go_environment = json.loads(run(["go", "env", "-json", "GOMODCACHE", "GOROOT"], cwd="/", env={
-        "PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": str(Path.home()),
-        "GOENV": "off", "GOTOOLCHAIN": "local", "GOTELEMETRY": "off", "GOPROXY": "off", "GOSUMDB": "off",
-    }, stdout=subprocess.PIPE, text=True).stdout)
-    gomodcache = go_environment["GOMODCACHE"]
-    goroot = Path(go_environment["GOROOT"]).resolve()
-    if not Path(gomodcache).is_dir():
-        raise RuntimeError("Go's module cache is missing. Run go mod download during setup.")
-    if not (goroot / "bin/go").is_file():
-        raise RuntimeError(f"Go's toolchain is missing from {goroot}.")
-    for path in ("home", "tmp", "cache", "go-build", "go", "logs"):
+    sysroot, registry = rust_toolchain()
+    for path in ("home", "tmp", "cache", "cargo", "target", "logs"):
         (work / path).mkdir(exist_ok=True)
     args = ["bwrap", "--unshare-all", "--die-with-parent", "--new-session", "--cap-drop", "ALL",
             "--ro-bind", "/usr", "/usr", "--symlink", "usr/bin", "/bin",
@@ -190,19 +198,18 @@ def sandbox(state, work, command, version):
             "--ro-bind", "/etc", "/etc", "--proc", "/proc", "--dev", "/dev",
             "--tmpfs", "/tmp", "--dir", "/run",
             "--ro-bind", str(bundle(state, version)), "/tools/codeql",
-            "--ro-bind", str(goroot), "/tools/go",
-            "--ro-bind", gomodcache, "/gomodcache",
+            "--ro-bind", str(sysroot), "/tools/rust",
             "--bind", str(work), "/work",
+            # The downloaded crates only: Cargo's home can also hold credentials.
+            "--ro-bind", str(registry), "/work/cargo/registry",
             "--ro-bind", str(work / "source"), "/src",
             "--ro-bind", str(work / "source"), "/work/source",
             "--chdir", "/src", "--clearenv"]
     environment = {
-        "PATH": "/tools/codeql:/tools/go/bin:/usr/bin:/bin", "HOME": "/work/home", "LANG": "C.UTF-8",
+        "PATH": "/tools/codeql:/tools/rust/bin:/usr/bin:/bin", "HOME": "/work/home", "LANG": "C.UTF-8",
         "TMPDIR": "/work/tmp", "XDG_CACHE_HOME": "/work/cache",
-        "GOROOT": "/tools/go", "GOPATH": "/work/go", "GOMODCACHE": "/gomodcache", "GOCACHE": "/work/go-build",
-        "GOPROXY": "off", "GOSUMDB": "off", "GOTOOLCHAIN": "local", "GOTELEMETRY": "off",
-        "GOENV": "off", "GOWORK": "off", "GOFLAGS": "-mod=readonly -buildvcs=false",
-        "GOMAXPROCS": "2",
+        "CARGO_HOME": "/work/cargo", "CARGO_TARGET_DIR": "/work/target",
+        "CARGO_NET_OFFLINE": "true", "CARGO_BUILD_JOBS": "2",
     }
     for key, value in environment.items():
         args += ["--setenv", key, value]
@@ -234,25 +241,40 @@ def preflight(state, work, suite, version):
         raise RuntimeError(f"Expected installed CodeQL {version}; the executable does not match its receipt.")
     for language in LANGUAGES:
         execute(state, work, f"resolve-{language}", ["codeql", "resolve", "queries",
-                query_suite(language, suite), suppression_query(language)], version)
-    execute(state, work, "go-dependencies", ["go", "list", "-deps", *GO_PACKAGES.split()], version)
+                query_suite(language, suite)], version)
+    execute(state, work, "rust-dependencies", ["cargo", "metadata", "--locked", "--format-version=1"], version)
 
 
 def query_suite(language, suite):
     return f"codeql/{language}-queries:codeql-suites/{language}-{suite}.qls"
 
 
-def suppression_query(language):
-    """Reads codeql[<rule id>] comments; the standard suites leave it out."""
-    return f"codeql/{language}-queries:AlertSuppression.ql"
+def suppressed(result, rule_id, source):
+    """Whether a codeql[<rule id>] comment, alone on the line above, covers a result.
+
+    CodeQL has no query that reads these for Rust. A result can also end in code that
+    everything shares, such as the function that writes the log, where a comment would
+    hide later results too. So one above each place the result comes from counts as well.
+    """
+    def reviewed(location):
+        physical = location.get("physicalLocation", {})
+        file = source / unquote(physical.get("artifactLocation", {}).get("uri", ""))
+        line = physical.get("region", {}).get("startLine", 0)
+        if line < 2 or not file.is_file():
+            return False
+        lines = file.read_text(errors="replace").split("\n")
+        return lines[line - 2].strip() == f"// codeql[{rule_id}]"
+
+    origins = result.get("relatedLocations", [])
+    return any(map(reviewed, result.get("locations", []))) or bool(origins) and all(map(reviewed, origins))
 
 
-def suppressed(result):
-    return any(entry.get("kind") == "inSource" and entry.get("status", "accepted") == "accepted"
-               for entry in result.get("suppressions") or [])
+def place(location):
+    physical = location.get("physicalLocation", {})
+    return f"{physical.get('artifactLocation', {}).get('uri', '')}:{physical.get('region', {}).get('startLine')}"
 
 
-def summarize(report):
+def summarize(report, source):
     document = json.loads(report.read_text())
     runs = document.get("runs", [])
     if document.get("version") != "2.1.0" or not runs:
@@ -268,13 +290,14 @@ def summarize(report):
             rule_id = result.get("ruleId", result.get("rule", {}).get("id", "unknown"))
             rule = rules.get(rule_id, {})
             location = next(iter(result.get("locations", [])), {}).get("physicalLocation", {})
-            (reviewed if suppressed(result) else findings).append({
+            (reviewed if suppressed(result, rule_id, source) else findings).append({
                 "rule": rule_id,
                 "level": result.get("level", rule.get("defaultConfiguration", {}).get("level", "warning")),
                 "security_severity": rule.get("properties", {}).get("security-severity"),
                 "message": result.get("message", {}).get("text", ""),
                 "file": location.get("artifactLocation", {}).get("uri", ""),
                 "line": location.get("region", {}).get("startLine"),
+                "origins": [place(origin) for origin in result.get("relatedLocations", [])],
             })
     return {"count": len(findings), "levels": dict(Counter(f["level"] for f in findings)), "findings": findings,
             "suppressed": len(reviewed), "suppressed_findings": reviewed}
@@ -300,7 +323,7 @@ def scan(state, args):
         preflight(state, work, args.suite, version)
         if args.command == "doctor":
             manifest["status"] = "preflight-passed"
-            print(f"Ready with CodeQL {version}: both query suites and suppression queries resolve, Go dependencies are cached, and network access is blocked.")
+            print(f"Ready with CodeQL {version}: both query suites resolve, Rust dependencies are cached, and network access is blocked.")
             return 0
         (work / "databases").mkdir()
         (work / "reports").mkdir()
@@ -308,14 +331,14 @@ def scan(state, args):
         common = [f"--threads={args.threads}", f"--ram={args.ram}", "--common-caches=/work/cache/codeql"]
         for language in LANGUAGES:
             database = f"/work/databases/{language}"
-            build = [f"--command=go build -a -p {args.threads} {GO_PACKAGES}"] if language == "go" else ["--build-mode=none"]
             execute(state, work, f"create-{language}", ["codeql", "database", "create", database,
-                    f"--language={language}", "--source-root=/src", *common, *build], version)
+                    f"--language={language}", "--source-root=/src", "--build-mode=none",
+                    *EXTRACTOR_OPTIONS.get(language, []), *common], version)
             execute(state, work, f"analyze-{language}", ["codeql", "database", "analyze", database,
-                    query_suite(language, args.suite), suppression_query(language), "--format=sarifv2.1.0",
+                    query_suite(language, args.suite), "--format=sarifv2.1.0",
                     f"--output=/work/reports/{language}.sarif", f"--sarif-category={language}",
                     "--no-download", "--no-sarif-add-file-contents", "--no-sarif-add-snippets", *common], version)
-            summary[language] = summarize(work / "reports" / f"{language}.sarif")
+            summary[language] = summarize(work / "reports" / f"{language}.sarif", work / "source")
         manifest["status"] = "complete"
         write_json(work / "summary.json", summary)
         # Updated only when both analyses succeed, never to a partial report.

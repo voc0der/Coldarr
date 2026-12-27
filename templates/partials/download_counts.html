@@ -1,0 +1,9 @@
+<div class="card">
+  <div class="stat-row">
+    <div class="stat">{{ icon::download() }}<div><div class="value">{{ counts.active }}</div><div class="label">downloading or busy</div></div></div>
+    <div class="stat">{{ icon::clock() }}<div><div class="value">{{ counts.waiting }}</div><div class="label">settling</div></div></div>
+    <div class="stat">{{ icon::play() }}<div><div class="value">{{ counts.ready }}</div><div class="label">ready to move</div></div></div>
+    <div class="stat">{{ icon::alert_triangle() }}<div><div class="value">{{ counts.held }}</div><div class="label">held back</div></div></div>
+    <div class="stat">{{ icon::snowflake() }}<div><div class="value">{{ counts.parked }}</div><div class="label">on seed storage</div></div></div>
+  </div>
+</div>

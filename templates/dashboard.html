@@ -1,0 +1,74 @@
+{% extends "layout.html" %}
+{% import "icons.html" as icon %}
+{% macro connection(app, name, connected) %}<div class="conn"><span class="link-icon">{{ icon::app(app) }}</span><div><div class="conn-name">{{ name }}</div>{% if connected %}<span class="badge badge-ok">{{ icon::check_circle() }} connected</span>{% else %}<span class="badge badge-muted">{{ icon::minus_circle() }} not configured</span>{% endif %}</div></div>{% endmacro %}
+{% block title %}Dashboard{% endblock %}
+{% block content %}
+<h1>Dashboard</h1>
+
+{% if let Some(error) = error %}<div class="alert alert-error">{{ error|fmt("{:#}") }}</div>{% endif %}
+{% for warning in warnings %}<div class="alert alert-error">{{ warning }}</div>{% endfor %}
+
+{% if nav.library %}
+<div class="card">
+  <div class="stat-row">
+    <div class="stat">{{ icon::plan() }}<div><div class="value">{{ items }}</div><div class="label">library items</div></div></div>
+    <div class="stat">{{ icon::shield_check() }}<div><div class="value">{{ protected }}</div><div class="label">protected</div></div></div>
+    <div class="stat">{{ icon::flame() }}<div><div class="value">{{ hot }}</div><div class="label">hot</div></div></div>
+    <div class="stat">{{ icon::snowflake() }}<div><div class="value">{{ cold }}</div><div class="label">cold candidates</div></div></div>
+  </div>
+</div>
+{% endif %}
+
+{% if let Some(counts) = downloads %}{% include "partials/download_counts.html" %}{% endif %}
+
+<div class="section-header">
+  <h2>Connections</h2>
+  <a href="/settings/connections">{{ icon::connections() }} manage connections</a>
+</div>
+<div class="card">
+  <div class="conn-row">
+    {{ connection("radarr", "Radarr", connected.radarr) }}
+    {{ connection("sonarr", "Sonarr", connected.sonarr) }}
+    {{ connection("jellyfin", "Jellyfin", connected.jellyfin) }}
+    {% if connected.lidarr %}{{ connection("lidarr", "Lidarr", true) }}{% endif %}
+    {% if connected.qbittorrent %}{{ connection("qbittorrent", "qBittorrent", true) }}{% endif %}
+  </div>
+</div>
+
+<div class="section-header">
+  <h2>Storage tiers</h2>
+  <a href="/settings/tiers">{{ icon::tiers() }} manage storage tiers</a>
+</div>
+<div class="card overflow-table">
+<table>
+<thead><tr><th>Tier</th><th>Role</th><th>Path</th><th>Used</th><th>Total</th><th>Target / Max</th><th>Status</th></tr></thead>
+<tbody>
+{% for row in rows %}
+<tr>
+  <td><span class="icon-label">{{ icon::hdd() }} {{ row.tier.name }}{% if !row.link_class.is_empty() %} <span class="tier-link {{ row.link_class }}" title="Shares a disk with: {% for path in row.shares_with %}{{ path }} {% endfor %}">{{ icon::link() }}</span>{% endif %}</span></td>
+  <td>{{ icon::role(row.tier.role) }}{% if row.tier.is_downloads() %} <span class="badge badge-muted" title="Holds qBittorrent downloads">{{ icon::download() }} downloads</span>{% endif %}</td>
+  <td class="mono">{{ row.path }}</td>
+  {% match row.usage %}
+  {% when Ok(usage) %}
+  <td>{{ usage.used_bytes|gb }} <span class="{% if row.over(usage) %}text-danger{% else %}muted{% endif %}">({{ usage.used_percent|pct }})</span></td>
+  <td>{{ usage.total_bytes|gb }}</td>
+  {% if row.tier.is_cold() %}
+  <td class="muted">{{ row.tier.target_used_percent|pct }} / {{ row.tier.max_used_percent|pct }}</td>
+  {% else if row.tier.is_downloads() %}
+  <td class="muted">downloads land here</td>
+  {% else %}
+  <td class="muted">reclaim max {{ row.tier.effective_max_used_percent()|pct }} {% if row.tier.max_used_percent == 0.0 %}(default){% else %}(configured){% endif %}</td>
+  {% endif %}
+  <td>{% if let Some(why) = row.wedged %}<span class="badge badge-warn" title="{{ why }}">{{ icon::alert_triangle() }} full of content Coldarr can't move</span>{% else %}<span class="badge badge-ok">{{ icon::check_circle() }} ok</span>{% endif %}</td>
+  {% when Err(error) %}
+  <td colspan="3" class="muted">unavailable</td>
+  <td><span class="badge badge-danger">{{ icon::x_circle() }} {{ error }}</span></td>
+  {% endmatch %}
+</tr>
+{% else %}
+<tr><td colspan="7" class="muted">No storage tiers configured yet - <a href="/settings/tiers/new">add one</a>.</td></tr>
+{% endfor %}
+</tbody>
+</table>
+</div>
+{% endblock %}

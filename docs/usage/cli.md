@@ -7,10 +7,11 @@ binary or scripting it (cron, systemd, `docker compose run`) instead.
 ## Building from source
 
 ```sh
-go build -o coldarr ./cmd/coldarr
+cargo build --release
+cp target/release/coldarr .
 ```
 
-Go 1.26+. No other build-time dependencies - see the
+Rust 1.95+ and a C compiler. See the
 [development guide](../development/index.md) for details.
 
 ## Setting up connections
@@ -45,6 +46,7 @@ coldarr apply -y # skip the confirmation prompt (e.g. for cron/systemd)
 coldarr connections list|set|test|delete <radarr|sonarr|lidarr|jellyfin|qbittorrent>
 coldarr serve    # run the web GUI, default port 8478
 coldarr version  # print the Coldarr version
+coldarr completion <bash|zsh|fish|elvish|powershell>  # print a shell's completion script
 ```
 
 Download tiering has no commands of its own yet: it runs from the web

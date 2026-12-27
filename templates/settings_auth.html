@@ -1,0 +1,76 @@
+{% extends "layout.html" %}
+{% import "icons.html" as icon %}
+{% block title %}Auth{% endblock %}
+{% block content %}
+{% include "partials/settings_subnav.html" %}
+<h1>Auth</h1>
+<p class="muted">OIDC protects the web GUI with your identity provider and a required group membership.</p>
+
+{% include "partials/outcome.html" %}
+
+<div class="card">
+  {% if locked %}
+  <p class="hint">OIDC auth is set through <code>COLDARR_OIDC_*</code> environment variables and can't be edited here while those are set.</p>
+  <p>
+    Status:
+    {% if oidc.enabled %}<span class="badge badge-ok">{{ icon::check_circle() }} enabled</span>{% else %}<span class="badge badge-muted">{{ icon::minus_circle() }} disabled</span>{% endif %}
+    &nbsp; client secret:
+    {% if client_secret_set %}<span class="badge badge-ok">{{ icon::check_circle() }} set</span>{% else %}<span class="badge badge-muted">{{ icon::minus_circle() }} not set</span>{% endif %}
+  </p>
+  <p class="mono">{{ oidc.issuer_url }}</p>
+  {% else %}
+  <form class="stacked" method="post" action="/settings/auth">
+    <div class="checkbox-row">
+      <input type="checkbox" id="enabled" name="enabled" {% if oidc.enabled %}checked{% endif %}>
+      <label for="enabled" style="font-weight:400">Enabled</label>
+    </div>
+    <div>
+      <label for="issuer_url">Issuer URL</label>
+      <input type="url" id="issuer_url" name="issuer_url" value="{{ oidc.issuer_url }}" placeholder="https://auth.example.com">
+    </div>
+    <div>
+      <label for="client_id">Client ID</label>
+      <input type="text" id="client_id" name="client_id" value="{{ oidc.client_id }}" placeholder="coldarr">
+    </div>
+    <div>
+      <label for="client_secret">Client secret</label>
+      <input type="password" id="client_secret" name="client_secret" placeholder="{% if client_secret_set %}(unchanged - leave blank to keep it for this issuer){% else %}client secret{% endif %}">
+      <p class="hint">Stored encrypted, alongside the other connection credentials.</p>
+    </div>
+    <div class="checkbox-row">
+      <input type="checkbox" id="client_secret_post" name="client_secret_post" {% if client_secret_post() %}checked{% endif %}>
+      <label for="client_secret_post" style="font-weight:400">Use client_secret_post for token exchange</label>
+    </div>
+    <p class="hint">Enable this when the OIDC client is registered with <code>token_endpoint_auth_method: client_secret_post</code>. Leave it off for <code>client_secret_basic</code>.</p>
+    <div>
+      <label for="redirect_url">Redirect URL</label>
+      <input type="url" id="redirect_url" name="redirect_url" value="{{ oidc.redirect_url }}" placeholder="https://coldarr.example.com/auth/callback">
+      <p class="hint">Leave blank only when Coldarr can infer the browser-facing URL directly.</p>
+    </div>
+    <div>
+      <label for="required_group">Required group</label>
+      <input type="text" id="required_group" name="required_group" value="{{ oidc.required_group }}" placeholder="coldarr">
+    </div>
+    <div>
+      <label for="groups_claim">Groups claim</label>
+      <input type="text" id="groups_claim" name="groups_claim" value="{{ oidc.groups_claim }}" placeholder="groups">
+    </div>
+    <div class="checkbox-row">
+      <input type="checkbox" id="auto_login" name="auto_login" {% if oidc.auto_login %}checked{% endif %}>
+      <label for="auto_login" style="font-weight:400">Auto login</label>
+    </div>
+    <div class="btn-row">
+      <button type="submit" class="btn btn-primary">Save</button>
+    </div>
+  </form>
+  {% endif %}
+</div>
+
+<h2>Session</h2>
+<div class="card">
+  <div class="btn-row" style="justify-content:space-between">
+    <p class="muted" style="margin:0">Sign out of Coldarr on this device.</p>
+    <a href="/auth/logout" class="btn btn-danger">{{ icon::log_out() }} Log out</a>
+  </div>
+</div>
+{% endblock %}

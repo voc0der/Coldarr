@@ -1,0 +1,113 @@
+{% extends "layout.html" %}
+{% import "icons.html" as icon %}
+{% block title %}Orphaned Storage{% endblock %}
+{% block content %}
+{% include "partials/settings_subnav.html" %}
+<h1>Orphaned Storage</h1>
+<p class="muted">Folders sitting on a configured tier path that no longer correspond to anything Radarr, Sonarr, Lidarr, Jellyfin, or qBittorrent still tracks - a deleted movie/series whose folder was never cleaned up, a failed import, a leftover from a prior reorganization. Something known to any one of those services is not an orphan, even if the others have never heard of it.</p>
+
+{% include "partials/outcome.html" %}
+
+{% if !warnings.is_empty() %}
+<div class="alert alert-error">
+  {% for warning in warnings %}<div>{{ warning }}</div>{% endfor %}
+</div>
+{% endif %}
+
+<div class="card">
+  <div class="btn-row" style="justify-content: space-between">
+    <p class="muted" style="margin:0">{% if scanned_at.is_zero() %}Never scanned yet.{% else %}Last scanned: {{ scanned_at|minute }}{% endif %}</p>
+    <form method="post" action="/settings/orphans/scan">
+      <button type="submit" class="btn">{{ icon::play() }} Scan now</button>
+    </form>
+  </div>
+  <p class="hint">This walks every configured tier path on disk, which can be slow on a large or slow cold tier - it never runs on its own just because you opened this page. Enable "Scan for Orphaned Storage" under Settings &gt; Scheduler to keep this current automatically.</p>
+</div>
+
+{% if !tiers.is_empty() %}
+<div class="card">
+  <h2 style="margin-top:0">Tier writability</h2>
+  <p class="hint">Whether Coldarr could actually write to each tier path as of the last scan, tested directly rather than trusted from mount flags alone.{% if !read_only.is_empty() %} Downloads tiers marked read-only aren't tested - Coldarr writes nothing to them.{% endif %}</p>
+  <table>
+  <thead><tr><th>Path</th><th>Status</th></tr></thead>
+  <tbody>
+  {% for (path, writable, error) in tiers %}
+  <tr>
+    <td class="mono">{{ path }}</td>
+    {% if *writable %}
+    <td><span class="badge badge-ok">{{ icon::check_circle() }} writable</span></td>
+    {% else %}
+    <td><span class="badge badge-warn">{{ icon::alert_triangle() }} read-only{% if !error.is_empty() %} - {{ error }}{% endif %}</span></td>
+    {% endif %}
+  </tr>
+  {% endfor %}
+  </tbody>
+  </table>
+</div>
+{% endif %}
+
+{% if nav.downloads %}
+<div class="card">
+  <div class="btn-row" style="justify-content: space-between">
+    <h2 style="margin:0">Download folders</h2>
+    {% if !downloads.is_empty() %}<p class="muted" style="margin:0">{{ downloads.len() }} item(s), {{ self.total(downloads) }} total</p>{% endif %}
+  </div>
+  <p class="hint">Files and folders in your download folders that qBittorrent doesn't know about - a download removed without its files, or what's left of a move that didn't finish. Every entry is compared, loose files included.</p>
+  {% if !deletable.is_empty() %}<div class="alert alert-warn">Coldarr can delete from download folders marked as not read-only. A delete is permanent, and is only offered for what the last scan found. Coldarr checks again with every service just before deleting, and won't touch anything that has come into use since.</div>{% endif %}
+  {% if !read_only.is_empty() %}<p class="hint">Read-only, so no Delete button: {% for name in read_only %}{% if !loop.first %}, {% endif %}<strong>{{ name }}</strong>{% endfor %}. Mark a tier as not read-only under <a href="/settings/tiers">Storage tiers</a> to delete from it here.</p>{% endif %}
+  {% if !downloads.is_empty() %}
+  <div class="overflow-table">
+  <table>
+  <thead><tr><th>Path</th><th>Tier</th><th>Size</th><th></th></tr></thead>
+  <tbody>
+  {% for orphan in downloads %}
+  <tr>
+    <td class="mono">{{ orphan.path }}{% if orphan.file %} <span class="badge badge-muted">file</span>{% endif %}</td>
+    <td>{{ orphan.tier_name }} {{ icon::role(orphan.tier_role) }}</td>
+    <td>{{ orphan.size_bytes|gb }}</td>
+    <td>{% if deletable.contains(orphan.tier_name) %}
+      <form method="post" action="/settings/orphans/delete" onsubmit="return confirm('Permanently delete {{ orphan.path|js }}? This cannot be undone.')">
+        <input type="hidden" name="path" value="{{ orphan.path }}">
+        <button type="submit" class="btn btn-danger">{{ icon::trash() }} Delete</button>
+      </form>
+    {% else %}<span class="muted">read-only</span>{% endif %}</td>
+  </tr>
+  {% endfor %}
+  </tbody>
+  </table>
+  </div>
+  {% else %}
+  <div class="empty-state">
+    {{ icon::download() }}
+    <div class="title">{% if scanned_at.is_zero() %}Not scanned yet{% else %}Nothing orphaned in the download folders{% endif %}</div>
+  </div>
+  {% endif %}
+</div>
+{% endif %}
+
+<div class="card">
+  <div class="btn-row" style="justify-content: space-between">
+    <h2 style="margin:0">{% if nav.downloads %}Library folders{% else %}Candidates{% endif %}</h2>
+    {% if !library.is_empty() %}<p class="muted" style="margin:0">{{ library.len() }} folder(s), {{ self.total(library) }} total</p>{% endif %}
+  </div>
+  {% if !library.is_empty() %}
+  <table>
+  <thead><tr><th>Path</th><th>Tier</th><th>Size</th></tr></thead>
+  <tbody>
+  {% for orphan in library %}
+  <tr>
+    <td class="mono">{{ orphan.path }}</td>
+    <td>{{ orphan.tier_name }} {{ icon::role(orphan.tier_role) }}</td>
+    <td>{{ orphan.size_bytes|gb }}</td>
+  </tr>
+  {% endfor %}
+  </tbody>
+  </table>
+  {% else %}
+  <div class="empty-state">
+    {{ icon::hdd() }}
+    <div class="title">{% if scanned_at.is_zero() %}Not scanned yet{% else %}No orphaned folders found{% endif %}</div>
+  </div>
+  {% endif %}
+</div>
+{% endblock %}
