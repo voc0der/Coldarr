@@ -21,7 +21,7 @@ It mounts the selected Rust toolchain separately, since rustup installs it outsi
 `/usr`.
 Allow several GB of disk space and about 4 GB of available RAM for analysis.
 
-Coldarr is MIT-licensed open source, which the
+Coldarr is GPL-3.0-licensed open source, which the
 [CodeQL license terms](https://github.com/github/codeql-cli-binaries/blob/main/LICENSE.md)
 allow it to be analyzed under. Keeping analysis local does not change those terms.
 

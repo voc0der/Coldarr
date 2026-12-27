@@ -4,7 +4,7 @@ version = "0.0.0"
 edition = "2024"
 rust-version = "1.95"
 description = "Storage-tiering balancer for Radarr/Sonarr libraries"
-license = "MIT"
+license = "GPL-3.0-only"
 repository = "https://github.com/voc0der/Coldarr"
 publish = false
 

@@ -76,5 +76,5 @@ use the same configuration, and scheduled jobs stay off until enabled.
 Building, testing, or contributing? Start with the
 [development guide](development/index.md).
 
-Coldarr is [MIT licensed](license.md). Source code, issues, and releases are
+Coldarr is [GPL-3.0 licensed](license.md). Source code, issues, and releases are
 available on [GitHub](https://github.com/voc0der/Coldarr).
