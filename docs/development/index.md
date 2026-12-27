@@ -166,7 +166,11 @@ build and publish the Docker image. To ship a new version:
 2. Decide the version bump: patch for pure fixes, minor for any new
    feature, following semver off the latest tag
    (`git tag --sort=-v:refname | head -1` or `gh release list --limit 1`).
-3. Cut the release:
+3. Merge a `chore(release): prepare X.Y.Z` PR that sets `version` in `Cargo.toml`,
+   and the same in `Cargo.lock`, which `cargo check` updates. Put the draft release
+   notes in its description. The version Coldarr itself reports comes from the
+   release's tag.
+4. Cut the release:
 
     ```sh
     gh release create vX.Y.Z --title "vX.Y.Z - short summary" --notes "..."
@@ -179,7 +183,7 @@ build and publish the Docker image. To ship a new version:
     change, and *why* it matters, not just what changed. Look at past
     releases (`gh release view vX.Y.Z`) for the tone to match.
 
-4. The image build/push happens automatically from there - no manual
+5. The image build/push happens automatically from there - no manual
    Docker steps. If its vulnerability scan fails, nothing is pushed; see
    [Security checks](contributing.md#security-checks).
 
