@@ -1,0 +1,184 @@
+{% extends "layout.html" %}
+{% import "icons.html" as icon %}
+{% block title %}Downloads{% endblock %}
+{% block content %}
+{% include "partials/settings_subnav.html" %}
+<h1>Downloads</h1>
+<p class="muted">How Coldarr treats qBittorrent's downloads on your downloads tiers. A finished download sits on the download drive for the settle time, then moves to seed storage and gets the seed label. Downloads still in progress are never moved, and neither is anything without a label set to move.</p>
+
+{% include "partials/outcome.html" %}
+
+<div class="card">
+  <h2 style="margin-top:0">Moving</h2>
+  <form class="stacked" method="post" action="/settings/downloads/moving">
+    <div>
+      <label for="settle_days">Settle time (days)</label>
+      <input type="number" id="settle_days" name="settle_days" min="1" step="1" value="{{ config.settle_days }}">
+      <p class="hint">How long a finished download stays on the download drive before it moves - time for Radarr/Sonarr/Lidarr to import it.</p>
+    </div>
+    <div>
+      <label for="seed_label">Seed label</label>
+      <input type="text" id="seed_label" name="seed_label" list="qbit-categories" value="{{ config.seed_label }}">
+      <datalist id="qbit-categories">{% for name in categories %}<option value="{{ name }}">{% endfor %}</datalist>
+      <p class="hint">The category a download gets once it has landed on seed storage - only then, so a move that fails never leaves a download labeled as moved. Coldarr creates it in qBittorrent if it's missing.</p>
+    </div>
+    <div class="checkbox-row">
+      <input type="checkbox" id="allow_disabling_auto_tmm" name="allow_disabling_auto_tmm" {% if config.allow_disabling_auto_tmm %}checked{% endif %}>
+      <label for="allow_disabling_auto_tmm" style="font-weight:400">Turn off Automatic Torrent Management for downloads Coldarr moves</label>
+    </div>
+    <p class="hint" style="margin-top:-0.4rem">qBittorrent keeps a download with Automatic Torrent Management on in its category's folder, so it would undo a move. Left unticked, such downloads stay put and show on the Downloads page.</p>
+    <div class="btn-row">
+      <button type="submit" class="btn btn-primary">Save</button>
+    </div>
+  </form>
+</div>
+
+<div class="card">
+  <h2 style="margin-top:0">Labels</h2>
+  <p class="hint">What Coldarr does with downloads carrying each of qBittorrent's categories and tags. A download moves only if one of its labels says to, and never if one says to leave it alone. A label with no rule - including one you add in qBittorrent later - is left alone until you give it one. Pick the app that imports a label's downloads, and Coldarr waits until that app has imported each download before moving it.</p>
+  {% if let Some(error) = labels_error %}<div class="alert alert-warn">{{ error }}</div>{% endif %}
+  {% if !labels.is_empty() %}
+  <form method="post" action="/settings/downloads/labels">
+    <div class="overflow-table">
+    <table>
+    <thead><tr><th>Label</th><th>In qBittorrent</th><th>Coldarr</th><th>Imported by</th></tr></thead>
+    <tbody>
+    {% for label in labels %}
+    {% let index = loop.index0 %}
+    <tr>
+      <td class="mono">{{ label.name }}<input type="hidden" name="label_{{ index }}" value="{{ label.name }}"></td>
+      <td>{% if label.used_as.is_empty() %}<span class="badge badge-warn">{{ icon::alert_triangle() }} not in qBittorrent now</span>{% else %}{{ label.used_as }}{% endif %}{% if label.is_seed_label %} <span class="badge badge-muted">seed label</span>{% endif %}</td>
+      {% let action = label.rule.action.as_str() %}
+      {% if label.is_seed_label %}
+      <td class="muted" colspan="2">Managed - it's the seed label, which Coldarr gives downloads once they've landed on seed storage{% if !action.is_empty() %}<input type="hidden" name="action_{{ index }}" value="{{ action }}">{% endif %}</td>
+      {% else %}
+      <td>
+        <select name="action_{{ index }}" aria-label="What Coldarr does with {{ label.name }}" data-imported-by="imported_by_{{ index }}" onchange="coldarrToggleImportedBy(this)">
+          <option value="" {% if action.is_empty() %}selected{% endif %}>No rule - leave alone</option>
+          <option value="move" {% if action == "move" %}selected{% endif %}>Move to seed storage</option>
+          <option value="ignore" {% if action == "ignore" %}selected{% endif %}>Never touch</option>
+        </select>
+        {% if label.used_as.is_empty() && !action.is_empty() %}<label class="radio-row" style="margin-top:0.3rem"><input type="checkbox" name="remove_{{ index }}"> Remove this rule</label>{% endif %}
+      </td>
+      <td>
+        <select name="imported_by_{{ index }}" id="imported_by_{{ index }}" aria-label="App that imports {{ label.name }}">
+          <option value="" {% if label.rule.imported_by.is_empty() %}selected{% endif %}>Nothing - move without asking</option>
+          {% for (app, name) in IMPORTERS %}<option value="{{ app }}" {% if label.rule.imported_by == *app %}selected{% endif %}>{{ name }}</option>{% endfor %}
+        </select>
+      </td>
+      {% endif %}
+    </tr>
+    {% endfor %}
+    </tbody>
+    </table>
+    </div>
+    <div class="btn-row" style="margin-top:0.75rem">
+      <button type="submit" class="btn btn-primary">Save label rules</button>
+    </div>
+  </form>
+  <script>
+    {# Only a label that moves downloads can be waiting on an import. #}
+    function coldarrToggleImportedBy(action) {
+      document.getElementById(action.dataset.importedBy).disabled = action.value !== "move";
+    }
+    document.querySelectorAll("select[data-imported-by]").forEach(coldarrToggleImportedBy);
+  </script>
+  {% else %}
+  <div class="empty-state">
+    {{ icon::download() }}
+    <div class="title">No labels yet</div>
+    <p class="muted">Once qBittorrent has categories or tags, they're listed here to set up.</p>
+  </div>
+  {% endif %}
+</div>
+
+<div class="card">
+  <h2 style="margin-top:0">Seeding rules</h2>
+  <p class="hint">How long a download must seed before its trackers are satisfied. Every tracker gets the default unless it has an override; a download that announces to several trackers has to satisfy the strictest. 0 days means forever - never done - which is the default, so nothing is ever treated as done until you say so.</p>
+  {% if let Some(error) = tracker_error %}<div class="alert alert-warn">{{ error }}</div>{% endif %}
+  <form class="stacked" method="post" action="/settings/downloads/seeding">
+    <div>
+      <label for="min_seed_days">Default for every tracker (days)</label>
+      <input type="number" id="min_seed_days" name="min_seed_days" min="0" step="1" value="{{ config.seeding.min_seed_days }}">
+    </div>
+    <div>
+      <label for="grace_days">Grace margin (days)</label>
+      <input type="number" id="grace_days" name="grace_days" min="0" step="1" value="{{ config.seeding.grace() }}">
+      <p class="hint">Added to every requirement. Coldarr can't see a tracker's own count of seeding time - it uses the smaller of qBittorrent's seeding time and the time since the download finished - so a margin keeps it on the safe side.</p>
+    </div>
+    <div class="btn-row">
+      <button type="submit" class="btn btn-primary">Save</button>
+    </div>
+  </form>
+
+  <h3>Tracker overrides</h3>
+  {% if !overrides.is_empty() %}
+  <div class="overflow-table">
+  <table>
+  <thead><tr><th>Tracker</th><th>Seed for</th><th>Downloads using it</th><th></th></tr></thead>
+  <tbody>
+  {% for (rule, used) in overrides %}
+  <tr>
+    <td class="mono">{{ rule.host }}</td>
+    <td>{% if rule.min_seed_days > 0 %}{{ rule.min_seed_days }} days{% else %}forever{% endif %}</td>
+    <td>{% if *used > 0 %}{{ used }}{% else %}<span class="badge badge-muted" title="Kept until you remove it - downloads come and go">none right now</span>{% endif %}</td>
+    <td>
+      <form method="post" action="/settings/downloads/trackers/delete" onsubmit="return confirm('Remove the override for {{ rule.host|js }}? Its downloads go back to the default.')">
+        <input type="hidden" name="host" value="{{ rule.host }}">
+        <button type="submit" class="btn btn-danger">{{ icon::trash() }} Remove</button>
+      </form>
+    </td>
+  </tr>
+  {% endfor %}
+  </tbody>
+  </table>
+  </div>
+  {% else %}
+  <p class="muted">No overrides - every tracker gets the default.</p>
+  {% endif %}
+  <form class="stacked" method="post" action="/settings/downloads/trackers" style="margin-top:0.75rem">
+    <div>
+      <label for="override_host">Tracker</label>
+      <input type="text" id="override_host" name="host" list="tracker-hosts" placeholder="tracker.example.org" autocomplete="off">
+      <datalist id="tracker-hosts">{% for host in tracker_hosts %}<option value="{{ host }}">{% endfor %}</datalist>
+      <p class="hint">Pick a tracker your downloads use, or type one. An override for example.org covers tracker.example.org too. Only the host is kept, even if you paste a whole announce URL.</p>
+    </div>
+    <div>
+      <label for="override_days">Seed for (days)</label>
+      <input type="number" id="override_days" name="min_seed_days" min="0" step="1" value="14">
+    </div>
+    <div class="btn-row">
+      <button type="submit" class="btn">{{ icon::plus() }} Save override</button>
+    </div>
+  </form>
+
+  <div class="btn-row" style="justify-content: space-between; margin-top:1rem">
+    <p class="muted" style="margin:0">{% if trackers_scanned.is_zero() %}Trackers not scanned yet - until they are, no download counts as done seeding.{% else %}Trackers last scanned: {{ trackers_scanned|minute }}{% endif %}</p>
+    <form method="post" action="/settings/downloads/trackers/scan">
+      <button type="submit" class="btn">{{ icon::play() }} Scan now</button>
+    </form>
+  </div>
+</div>
+
+<div class="card">
+  <h2 style="margin-top:0">Removing finished seeds</h2>
+  <p class="hint">Once a download is done seeding - see Seeding rules - Coldarr can remove it from qBittorrent, from either drive. It never removes a download with no seeding rule met, one Radarr/Sonarr/Lidarr hasn't confirmed importing, one sharing a folder with your library, or one still in use, and never deletes files another download still seeds - that one just leaves qBittorrent. Removals run from the Downloads page or the "Remove Finished Seeds" task.</p>
+  <form class="stacked" method="post" action="/settings/downloads/removal">
+    <fieldset class="tier-access">
+      <legend>Mode</legend>
+      <label class="radio-row"><input type="radio" name="mode" value="off" {% if config.removal.effective_mode() == RemovalMode::Off %}checked{% endif %}> Off - never remove anything</label>
+      <label class="radio-row"><input type="radio" name="mode" value="report" {% if config.removal.effective_mode() == RemovalMode::Report %}checked{% endif %}> Report only - list what would be removed, and notify, but remove nothing</label>
+      <label class="radio-row"><input type="radio" name="mode" value="remove" {% if config.removal.effective_mode() == RemovalMode::Remove %}checked{% endif %}> Remove - delete finished downloads and their files</label>
+      <div class="alert alert-warn">Remove deletes downloads from qBittorrent along with their files, which can't be undone. Try Report only first and check the list on the Downloads page. A download on the download drive that's done seeding is then removed instead of being moved to seed storage.</div>
+    </fieldset>
+    <div>
+      <label for="max_per_run">Most to remove per run</label>
+      <input type="number" id="max_per_run" name="max_per_run" min="1" step="1" value="{{ config.removal.limit() }}">
+      <p class="hint">A mistaken rule then costs at most this many downloads and a notification, never the whole drive. The rest wait for the next run.</p>
+    </div>
+    <div class="btn-row">
+      <button type="submit" class="btn btn-primary">Save</button>
+    </div>
+  </form>
+</div>
+{% endblock %}

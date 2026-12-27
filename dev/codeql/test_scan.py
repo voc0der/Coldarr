@@ -31,8 +31,8 @@ class HarnessTests(unittest.TestCase):
         self.root.mkdir()
         subprocess.run(["git", "init", "-q", str(self.root)], check=True)
         (self.root / ".gitignore").write_text(".env\nnode_modules/\n")
-        (self.root / "app.go").write_text("before")
-        (self.root / "deleted.go").write_text("delete me")
+        (self.root / "app.rs").write_text("before")
+        (self.root / "deleted.rs").write_text("delete me")
         subprocess.run(["git", "-C", str(self.root), "add", "."], check=True)
         subprocess.run(["git", "-C", str(self.root), "-c", "user.name=Test", "-c",
                         "user.email=test@example.invalid", "commit", "-qm", "fixture"], check=True)
@@ -57,26 +57,30 @@ class HarnessTests(unittest.TestCase):
         scan.write_json(state / "tools/current.json", metadata)
 
     def test_snapshot_uses_working_tree_and_excludes_local_data(self):
-        (self.root / "app.go").write_text("after")
-        (self.root / "deleted.go").unlink()
+        (self.root / "app.rs").write_text("after")
+        (self.root / "deleted.rs").unlink()
         (self.root / "new.jsx").write_text("new")
         (self.root / ".env").write_text("private")
         (self.root / "data").mkdir()
         (self.root / "data/secret").write_text("private")
         (self.root / "node_modules").mkdir()
         (self.root / "node_modules/dependency.js").write_text("dependency")
+        (self.root / "tests").mkdir()
+        (self.root / "tests/app.rs").write_text("test")
+        (self.root / "app").mkdir()
+        (self.root / "app/scale_tests.rs").write_text("test")
         (self.root / "site").mkdir()
         (self.root / "site/bundle.js").write_text("generated")
         destination = self.base / "snapshot"
         destination.mkdir()
         before = scan.git("status", "--porcelain")
         files = scan.snapshot(destination)
-        self.assertEqual(set(files), {".gitignore", "app.go", "new.jsx"})
-        self.assertEqual((destination / "app.go").read_text(), "after")
+        self.assertEqual(set(files), {".gitignore", "app.rs", "new.jsx"})
+        self.assertEqual((destination / "app.rs").read_text(), "after")
         self.assertEqual(scan.git("status", "--porcelain"), before)
 
     def test_snapshot_rejects_symlinks(self):
-        (self.root / "secret.go").symlink_to(self.base / "secret")
+        (self.root / "secret.rs").symlink_to(self.base / "secret")
         with self.assertRaisesRegex(RuntimeError, "symlinks"):
             scan.snapshot(self.base / "snapshot")
 
@@ -217,7 +221,7 @@ class HarnessTests(unittest.TestCase):
                 {"invocations": [{"executionSuccessful": False}], "results": []}]}):
             scan.write_json(report, document)
             with self.assertRaises(RuntimeError):
-                scan.summarize(report)
+                scan.summarize(report, self.root)
 
     def test_sarif_uses_rule_severity_when_result_omits_it(self):
         report = self.base / "report.sarif"
@@ -226,48 +230,59 @@ class HarnessTests(unittest.TestCase):
                 "properties": {"security-severity": "8.1"}}]}},
             "results": [{"ruleId": "sample/rule", "message": {"text": "finding"}}],
         }]})
-        summary = scan.summarize(report)
+        summary = scan.summarize(report, self.root)
         self.assertEqual(summary["levels"], {"error": 1})
         self.assertEqual(summary["findings"][0]["security_severity"], "8.1")
 
     def test_sarif_counts_reviewed_suppressions_separately(self):
         report = self.base / "report.sarif"
+        (self.root / "app.rs").write_text(
+            "log();\n// codeql[rust/log-injection]\nlog();\n  // codeql[rust/log-injection]\nlog();\n")
+
+        def result(message, line, *origins, rule="rust/log-injection", file="app.rs"):
+            at = lambda line: {"physicalLocation": {"artifactLocation": {"uri": file}, "region": {"startLine": line}}}
+            return {"ruleId": rule, "message": {"text": message}, "locations": [at(line)],
+                    "relatedLocations": [at(line) for line in origins]}
+
         scan.write_json(report, {"version": "2.1.0", "runs": [{"results": [
-            {"ruleId": "go/log-injection", "message": {"text": "active"}, "suppressions": []},
-            {"ruleId": "go/log-injection", "message": {"text": "reviewed"}, "suppressions": [{"kind": "inSource"}]},
-            {"ruleId": "go/log-injection", "message": {"text": "rejected"},
-             "suppressions": [{"kind": "inSource", "status": "rejected"}]},
+            result("first line", 1),
+            result("reviewed", 3),
+            result("another rule", 3, rule="rust/cleartext-logging"),
+            result("every origin reviewed", 1, 3, 5),
+            result("one origin not reviewed", 1, 3, 4),
+            result("not in the snapshot", 3, file="elsewhere.rs"),
         ]}]})
-        summary = scan.summarize(report)
-        self.assertEqual((summary["count"], summary["suppressed"]), (2, 1))
-        self.assertEqual([f["message"] for f in summary["findings"]], ["active", "rejected"])
-        self.assertEqual([f["message"] for f in summary["suppressed_findings"]], ["reviewed"])
+        summary = scan.summarize(report, self.root)
+        self.assertEqual((summary["count"], summary["suppressed"]), (4, 2))
+        self.assertEqual([f["message"] for f in summary["findings"]],
+                         ["first line", "another rule", "one origin not reviewed", "not in the snapshot"])
+        self.assertEqual([f["message"] for f in summary["suppressed_findings"]], ["reviewed", "every origin reviewed"])
 
     def test_scan_reads_suppression_comments_and_gates_only_active_findings(self):
         state = self.base / "state"
         self.installed(state, self.metadata())
-        commands = {}
+        (self.root / "app.rs").write_text("// codeql[sample/rule]\nlog();\nlog();\n")
 
-        def fake_execute(state, work, label, command, version):
-            commands[label] = command
-            log = work / "logs" / f"{label}.log"
-            log.parent.mkdir(exist_ok=True)
-            log.write_text(json.dumps({"version": version}))
-            if label.startswith("analyze-"):
-                scan.write_json(work / "reports" / f"{label.removeprefix('analyze-')}.sarif", {"version": "2.1.0", "runs": [
-                    {"results": [{"ruleId": "sample/rule", "suppressions": [{"kind": "inSource"}]}]}]})
-            return log
+        def scan_finding(line):
+            def fake_execute(state, work, label, command, version):
+                log = work / "logs" / f"{label}.log"
+                log.parent.mkdir(exist_ok=True)
+                log.write_text(json.dumps({"version": version}))
+                if label.startswith("analyze-"):
+                    scan.write_json(work / "reports" / f"{label.removeprefix('analyze-')}.sarif", {"version": "2.1.0", "runs": [
+                        {"results": [{"ruleId": "sample/rule", "locations": [{"physicalLocation": {
+                            "artifactLocation": {"uri": "app.rs"}, "region": {"startLine": line}}}]}]}]})
+                return log
 
-        args = argparse.Namespace(command="scan", suite="security-extended", threads=1, ram=2048, fail_on_findings=True)
-        with patch.object(scan, "execute", side_effect=fake_execute):
-            self.assertEqual(scan.scan(state, args), 0)
-        for language in scan.LANGUAGES:
-            query = f"codeql/{language}-queries:AlertSuppression.ql"
-            self.assertIn(query, commands[f"resolve-{language}"])
-            self.assertIn(query, commands[f"analyze-{language}"])
-        summary = json.loads(next(state.glob("projects/*/runs/*/summary.json")).read_text())
-        self.assertEqual({language: (r["count"], r["suppressed"]) for language, r in summary.items()},
-                         {"go": (0, 1), "javascript": (0, 1)})
+            args = argparse.Namespace(command="scan", suite="security-extended", threads=1, ram=2048, fail_on_findings=True)
+            with patch.object(scan, "execute", side_effect=fake_execute):
+                status = scan.scan(state, args)
+            latest = json.loads(next(state.glob("projects/*/latest.json")).read_text())
+            summary = json.loads((Path(latest["run"]) / "summary.json").read_text())
+            return status, {language: (r["count"], r["suppressed"]) for language, r in summary.items()}
+
+        self.assertEqual(scan_finding(2), (0, {"rust": (0, 1), "javascript": (0, 1)}))
+        self.assertEqual(scan_finding(3), (1, {"rust": (1, 0), "javascript": (1, 0)}))
 
     def test_failed_second_language_never_publishes_complete_summary(self):
         state = self.base / "state"
@@ -277,8 +292,8 @@ class HarnessTests(unittest.TestCase):
         scan.write_json(project / "latest.json", {"run": "old-success"})
 
         def fake_execute(state, work, label, command, version):
-            if label == "analyze-go":
-                scan.write_json(work / "reports/go.sarif", {"version": "2.1.0", "runs": [{"results": []}]})
+            if label == "analyze-rust":
+                scan.write_json(work / "reports/rust.sarif", {"version": "2.1.0", "runs": [{"results": []}]})
             if label == "analyze-javascript":
                 raise RuntimeError("intentional analysis failure")
 
@@ -314,6 +329,27 @@ class HarnessTests(unittest.TestCase):
         self.assertEqual(manifest["codeql"], initial["version"])
         self.assertEqual(manifest["bundle"], initial)
 
+    def toolchain(self):
+        sysroot = self.base / "toolchains/stable"
+        (sysroot / "bin").mkdir(parents=True)
+        (sysroot / "bin/cargo").touch()
+        (sysroot / "lib/rustlib/src/rust/library").mkdir(parents=True)
+        return sysroot
+
+    def test_missing_rust_setup_says_what_to_run(self):
+        sysroot = self.toolchain()
+        with patch.object(scan, "run", return_value=argparse.Namespace(stdout=f"{sysroot}\n")), patch.dict(os.environ, {"CARGO_HOME": str(self.base / "cargo")}):
+            with self.assertRaisesRegex(RuntimeError, "cargo fetch"):
+                scan.rust_toolchain()
+            (self.base / "cargo/registry").mkdir(parents=True)
+            self.assertEqual(scan.rust_toolchain(), (sysroot, self.base / "cargo/registry"))
+            (sysroot / "lib/rustlib/src/rust/library").rmdir()
+            with self.assertRaisesRegex(RuntimeError, "rust-src"):
+                scan.rust_toolchain()
+            (sysroot / "bin/cargo").unlink()
+            with self.assertRaisesRegex(RuntimeError, "Cargo is missing"):
+                scan.rust_toolchain()
+
     # Some hosts, such as Ubuntu 24.04 GitHub runners, block the namespaces bwrap needs.
     @unittest.skipUnless(sandbox_available(), "bubblewrap can't create isolated namespaces on this host")
     def test_real_sandbox_blocks_network_credentials_and_source_writes(self):
@@ -323,19 +359,22 @@ class HarnessTests(unittest.TestCase):
         work = self.base / "work"
         (work / "source").mkdir(parents=True)
         (work / "source/readonly.txt").write_text("original")
-        cache = self.base / "gomodcache"
-        cache.mkdir()
-        # Model setup-go's toolchain outside /usr, which must be mounted explicitly.
-        goroot = self.base / "hostedtoolcache/go"
-        (goroot / "bin").mkdir(parents=True)
-        (goroot / "bin/go").write_text("#!/bin/sh\nprintf 'hosted Go works\\n'\n")
-        (goroot / "bin/go").chmod(0o700)
+        # Model a rustup toolchain outside /usr, which must be mounted explicitly.
+        sysroot = self.toolchain()
+        (sysroot / "bin/cargo").write_text("#!/bin/sh\nprintf 'hosted Rust works\\n'\n")
+        (sysroot / "bin/cargo").chmod(0o700)
+        cargo_home = self.base / "cargo"
+        (cargo_home / "registry").mkdir(parents=True)
+        (cargo_home / "registry/crate").write_text("downloaded")
+        (cargo_home / "credentials.toml").write_text("private")
         probe = """
 import errno, os, socket, subprocess
 from pathlib import Path
 assert 'GITHUB_TOKEN' not in os.environ
-assert os.environ['GOROOT'] == '/tools/go'
-assert subprocess.check_output(['go'], text=True) == 'hosted Go works\\n'
+assert subprocess.check_output(['cargo'], text=True) == 'hosted Rust works\\n'
+cargo_home = Path(os.environ['CARGO_HOME'])
+assert (cargo_home / 'registry/crate').read_text() == 'downloaded'
+assert not (cargo_home / 'credentials.toml').exists()
 assert not Path('/run/docker.sock').exists()
 assert not list(Path('/home').glob('*/.ssh')) if Path('/home').exists() else True
 s = socket.socket()
@@ -350,7 +389,7 @@ for path in ('/src/readonly.txt', '/work/source/readonly.txt'):
         raise AssertionError('source was writable')
 Path('/work/result').write_text('ok')
 """
-        with patch.object(scan, "run", return_value=argparse.Namespace(stdout=json.dumps({"GOMODCACHE": str(cache), "GOROOT": str(goroot)}))):
+        with patch.object(scan, "run", return_value=argparse.Namespace(stdout=f"{sysroot}\n")), patch.dict(os.environ, {"CARGO_HOME": str(cargo_home)}):
             command = scan.sandbox(state, work, ["python3", "-c", probe], metadata["version"])
         result = subprocess.run(command, capture_output=True, text=True, env={**os.environ, "GITHUB_TOKEN": "test-token"})
         self.assertEqual(result.returncode, 0, result.stderr)

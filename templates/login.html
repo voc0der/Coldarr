@@ -1,0 +1,33 @@
+{% extends "portal_layout.html" %}
+{% import "icons.html" as icon %}
+{% block title %}Sign in{% endblock %}
+{% block content %}
+<div class="card portal-card">
+  <div class="portal-brand">
+    <img src="/static/icon-192.png" alt="" class="portal-icon" width="56" height="56">
+    <h1>Coldarr</h1>
+  </div>
+
+  {% if signed_out %}<div class="alert alert-ok">You've been signed out.</div>{% endif %}
+  {% if let Some(error) = error %}<div class="alert alert-error">{{ error }}</div>{% endif %}
+
+  {% match sign_in %}
+  {% when SignIn::Password with { return_to } %}
+  <p class="muted">OIDC isn't configured, so Coldarr is protected by a password instead.</p>
+  <form class="stacked" method="post" action="/login">
+    <input type="hidden" name="return_to" value="{{ return_to }}">
+    <div>
+      <label for="password">Password</label>
+      <input type="password" id="password" name="password" autofocus required>
+    </div>
+    <button type="submit" class="btn btn-primary">Sign in</button>
+  </form>
+  {% when SignIn::Provider with { url, auto } %}
+  {% if error.is_none() %}
+  <p class="muted">{% if *auto %}Redirecting to your identity provider…{% else %}Sign in with your identity provider.{% endif %}</p>
+  <a id="oidc-login" class="btn btn-primary" href="{{ url }}"{% if *auto %} data-auto-login="true"{% endif %}>{{ icon::shield_check() }} Continue</a>
+  {% if *auto %}<script src="/static/oidc-autologin.js" defer></script>{% endif %}
+  {% endif %}
+  {% endmatch %}
+</div>
+{% endblock %}

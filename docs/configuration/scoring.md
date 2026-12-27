@@ -1,6 +1,6 @@
 # Scoring and Favorites
 
-See [internal/scoring/scoring.go](https://github.com/voc0der/Coldarr/blob/main/internal/scoring/scoring.go)
+See [src/scoring.rs](https://github.com/voc0der/Coldarr/blob/main/src/scoring.rs)
 for the full, small set of rules. In short: tags or an active download can
 force `protected` outright, and a Jellyfin Favorite mark forces `hot`;
 otherwise items accumulate a score from age, size, a series having ended,

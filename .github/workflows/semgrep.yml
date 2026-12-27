@@ -28,8 +28,8 @@ jobs:
 
       # --error fails the job on any finding. Silence a reviewed false
       # positive with a "nosemgrep: <rule id>" comment and a reason above it.
-      # The Django CSRF rule reads the Go html/template forms as Django
-      # templates; net/http.CrossOriginProtection guards them (security_test.go).
+      # The Django CSRF rule reads the Askama forms as Django templates;
+      # refuse_cross_origin guards them (src/webui/security.rs).
       - name: Run Semgrep
         run: >-
           semgrep scan --config=auto --error

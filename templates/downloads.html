@@ -1,0 +1,151 @@
+{% extends "layout.html" %}
+{% import "icons.html" as icon %}
+{% block title %}Downloads{% endblock %}
+{% block content %}
+<h1>Downloads</h1>
+
+{% if let Some(removed) = removal.removed %}<div class="alert alert-ok">{{ removed }}</div>{% endif %}
+{% if let Some(error) = removal.error %}<div class="alert alert-error">{{ error }}</div>{% endif %}
+
+{% if let Some(run) = run %}
+<h2>{% if run.running %}Moving{% else %}Last run{% endif %}</h2>
+{{ run|safe }}
+{% endif %}
+
+{% match preview %}
+{% when Some(Err(error)) %}
+<div class="alert alert-error">{{ error|fmt("{:#}") }}</div>
+{% when Some(Ok(plan)) %}
+{% let counts = &plan.counts %}
+{% include "partials/download_counts.html" %}
+
+<p class="muted">This is a dry run - nothing moves until you click Move. A download that has finished and sat on the download drive for the settle time moves to seed storage, one at a time, and gets the seed label once it has landed.{% if let Some(at) = plan.next_settled %} The next one finishes settling at {{ at|minute }}.{% endif %}</p>
+
+{% if plan.moves.is_empty() && plan.relabels.is_empty() %}
+<div class="card empty-state">
+  {{ icon::check_circle() }}
+  <div class="title">Nothing to move</div>
+  <p class="muted">No finished download has settled and is clear to move, with room on seed storage.</p>
+</div>
+{% else %}
+{% if !plan.moves.is_empty() %}
+<div class="card overflow-table">
+<table>
+<thead><tr><th>Download</th><th>Size</th><th>Finished</th><th>From</th><th>To</th></tr></thead>
+<tbody>
+{% for entry in plan.moves %}
+<tr><td>{{ entry.name }}{% if entry.hashes.len() > 1 %} <span class="badge badge-muted" title="Cross-seeds sharing these files move with it">+{{ entry.hashes.len() - 1 }} cross-seed</span>{% endif %}</td><td>{{ entry.size_bytes|gb }}</td><td class="muted">{{ plan.ago(&entry.completed_at) }}</td><td class="mono">{{ entry.content_path }}</td><td class="mono">{{ entry.new_content_path }}</td></tr>
+{% endfor %}
+</tbody>
+</table>
+<p><strong>{{ plan.moves.len() }} download(s), {{ plan.total_size }} total</strong></p>
+</div>
+{% endif %}
+
+{% if !plan.relabels.is_empty() %}
+<div class="card">
+  <h2 style="margin-top:0">Relabel only</h2>
+  <p class="hint">Already on seed storage, but still carrying a download label - left by a move whose relabel never ran, or saved straight to seed storage. These just get the seed label.</p>
+  <table>
+  <thead><tr><th>Download</th><th>Label now</th></tr></thead>
+  <tbody>
+  {% for relabel in plan.relabels %}<tr><td>{{ relabel.name }}</td><td class="mono">{% if relabel.category.is_empty() %}-{% else %}{{ relabel.category }}{% endif %}</td></tr>{% endfor %}
+  </tbody>
+  </table>
+</div>
+{% endif %}
+
+<form method="post" action="/downloads/apply" onsubmit="return confirm('Go ahead? Coldarr will ask qBittorrent to move {{ plan.moves.len() }} download(s) to seed storage now - one at a time, each confirmed before the next starts - and relabel {{ plan.relabels.len() }}.')">
+  <button type="submit" class="btn btn-primary">{{ icon::play() }} Move these downloads</button>
+</form>
+{% endif %}
+
+{% let usage = &plan.usage %}
+{% include "partials/projected_usage.html" %}
+
+{% if !plan.held.is_empty() %}
+<h2>Held back</h2>
+<div class="card overflow-table">
+<table>
+<thead><tr><th>Download</th><th>Why</th></tr></thead>
+<tbody>
+{% for held in plan.held %}
+<tr><td>{{ held.name }}{% if held.parked %} <span class="badge badge-muted">on seed storage</span>{% endif %}</td><td class="muted">{{ held.reason }}</td></tr>
+{% endfor %}
+</tbody>
+</table>
+</div>
+{% endif %}
+
+{% let seeds = &plan.seeds %}
+{% if seeds.any() %}
+<h2>Done seeding</h2>
+<div class="card">
+{% if seeds.mode == RemovalMode::Off %}
+  <p class="muted" style="margin:0">{{ seeds.done }} download(s) have met their seeding requirement. Removal is off, so they stay - see <a href="/settings/downloads">Settings &gt; Downloads</a>.</p>
+{% else %}
+  {% match seeds.plan %}
+  {% when Err(error) %}
+  <div class="alert alert-error">{{ error|fmt("{:#}") }}</div>
+  {% when Ok(removal) %}
+  {% if !removal.removals.is_empty() %}
+  <p class="hint">{% if seeds.mode == RemovalMode::Report %}Report only: these would be removed from qBittorrent - nothing is, until removal is set to Remove under Settings &gt; Downloads.{% else %}These are removed from qBittorrent by "Remove these now" or the Remove Finished Seeds task, with their files unless another download still uses them.{% endif %}</p>
+  <div class="overflow-table">
+  <table>
+  <thead><tr><th>Download</th><th>Seeded</th><th>Rule</th><th>Its files</th></tr></thead>
+  <tbody>
+  {% for seed in removal.removals %}
+  <tr><td>{{ seed.name }}{% if seed.hashes.len() > 1 %} <span class="badge badge-muted">+{{ seed.hashes.len() - 1 }} cross-seed</span>{% endif %}<div class="mono muted">{{ seed.content_path }}</div></td><td>{{ seed.seeded_days() }}</td><td class="muted">{{ seed.rule }}</td><td>{% if let Some(other) = seed.kept_for %}<span class="badge badge-muted" title="Another download still seeds these files">kept for {{ other }}</span>{% else %}deleted too ({{ seed.size_bytes|gb }}){% endif %}</td></tr>
+  {% endfor %}
+  </tbody>
+  </table>
+  </div>
+  {% if removal.deferred > 0 %}<p class="hint">{{ removal.deferred }} more wait for later runs - the per-run cap.</p>{% endif %}
+  {% if seeds.mode == RemovalMode::Remove %}
+  <form method="post" action="/downloads/remove" onsubmit="return confirm('Remove {{ removal.removals.len() }} download(s) from qBittorrent now? Their files are deleted unless another download still uses them. This cannot be undone.')" style="margin-top:0.75rem">
+    <input type="hidden" name="removals" value="{{ removal.list }}">
+    <button type="submit" class="btn btn-danger">{{ icon::trash() }} Remove these now</button>
+  </form>
+  {% endif %}
+  {% else %}
+  <p class="muted">Nothing is done seeding and safe to remove right now.</p>
+  {% endif %}
+  {% if !removal.held.is_empty() %}
+  <h3>Done, but kept</h3>
+  <table>
+  <thead><tr><th>Download</th><th>Why</th></tr></thead>
+  <tbody>
+  {% for held in removal.held %}<tr><td>{{ held.name }}</td><td class="muted">{{ held.reason }}</td></tr>{% endfor %}
+  </tbody>
+  </table>
+  {% endif %}
+  {% endmatch %}
+{% endif %}
+</div>
+{% endif %}
+
+{% if !plan.warnings.is_empty() %}
+<h2>Warnings</h2>
+<div class="card">
+<ul>
+{% for warning in plan.warnings %}<li>{{ warning }}</li>{% endfor %}
+</ul>
+</div>
+{% endif %}
+{% when None %}
+{% endmatch %}
+
+{% if !recent.is_empty() %}
+<h2>Recent activity</h2>
+<div class="card overflow-table">
+<table>
+<thead><tr><th>When</th><th>What</th><th>Download</th><th>Size</th><th>Detail</th></tr></thead>
+<tbody>
+{% for event in recent %}
+<tr><td>{{ event.at|minute }}</td><td><span class="badge {% if event.action == DownloadAction::Removed %}badge-danger{% else if event.action == DownloadAction::Unlisted %}badge-warn{% else %}badge-muted{% endif %}">{{ event.action }}</span></td><td>{{ self::names(event) }}</td><td>{% if event.size_bytes > 0 %}{{ event.size_bytes|gb }}{% endif %}</td><td class="mono muted">{% if event.detail.is_empty() && !event.to_path.is_empty() %}to {{ event.to_path }}{% else %}{{ event.detail }}{% endif %}</td></tr>
+{% endfor %}
+</tbody>
+</table>
+</div>
+{% endif %}
+{% endblock %}

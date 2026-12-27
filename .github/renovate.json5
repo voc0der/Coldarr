@@ -5,16 +5,17 @@
   // osv.dev, which also carries advisories that never reach GitHub's database. A fix
   // flagged by both still arrives as one PR.
   osvVulnerabilityAlerts: true,
-  // Go's indirect requirements are off by default, and a vulnerable one would otherwise be
-  // matched and then skipped. This re-enables exactly the vulnerable version for its fix.
+  // The gallery harness is a Go module. Go's indirect requirements are off by default, and
+  // a vulnerable one would otherwise be matched and then skipped. This re-enables exactly
+  // the vulnerable version for its fix.
   vulnerabilityAlerts: {
     enabled: true,
   },
   // main has no branch protection, so GitHub's auto-merge is unavailable. Renovate merges
   // on its own next run, and only once every check on the PR has passed.
   platformAutomerge: false,
-  // Runs go mod tidy after a module update, so go.mod and go.sum stay what the build
-  // would produce.
+  // Runs go mod tidy after a module update in the gallery harness, so its go.mod and
+  // go.sum stay what the build would produce.
   postUpdateOptions: ['gomodTidy'],
   // Majors wait on the Dependency Dashboard issue until approved there.
   major: {

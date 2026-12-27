@@ -1,8 +1,9 @@
 name: Container Scan
 
-# Known vulnerabilities in the published image. The image stays the same after
-# release while advisories keep arriving, so a finding here means a new release is
-# due. Publishing applies the same check before pushing (release.yml).
+# Known vulnerabilities in the published images. An image stays the same after it is
+# built while advisories keep arriving, so a finding here means a new release is due
+# for latest, and for nightly a rebuild, which this workflow starts itself.
+# Publishing applies the same check before pushing (release.yml).
 on:
   schedule:
     - cron: '47 6 * * 1,3,5'
@@ -13,11 +14,16 @@ permissions:
 
 jobs:
   scan:
-    name: Released image (${{ matrix.arch }})
+    name: Published image (${{ matrix.tag }}, ${{ matrix.arch }})
     strategy:
+      fail-fast: false
       matrix:
+        tag: [latest, nightly]
         arch: [amd64, arm64]
     runs-on: ubuntu-latest
+    # Only the nightly jobs set this, so the others can't overwrite it.
+    outputs:
+      nightly-outdated: ${{ steps.outdated.outputs.nightly }}
     permissions:
       contents: read
       packages: read
@@ -34,12 +40,36 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       # Fails on high or critical vulnerabilities that have a fix.
-      - name: Scan the latest release
+      - name: Scan the image
+        id: scan
         uses: anchore/scan-action@11983a512817154c80a9db660c1a184be7513ed6 # v7.4.3
         env:
           GRYPE_PLATFORM: linux/${{ matrix.arch }}
         with:
-          image: registry:ghcr.io/voc0der/coldarr:latest
+          image: registry:ghcr.io/voc0der/coldarr:${{ matrix.tag }}
           severity-cutoff: high
           only-fixed: true
           output-format: table
+
+      - name: Mark the nightly image for a rebuild
+        id: outdated
+        if: failure() && steps.scan.outcome == 'failure' && matrix.tag == 'nightly'
+        run: echo 'nightly=true' >> "$GITHUB_OUTPUT"
+
+  # Nightly is built only when a pull request labeled nightly merges, so in between it
+  # keeps the Alpine packages of its last build. The Dockerfile upgrades those on every
+  # build, so build it again from main. Publishing scans the new image and pushes it
+  # only if it passes.
+  rebuild-nightly:
+    name: Rebuild nightly
+    needs: scan
+    if: ${{ !cancelled() && needs.scan.outputs.nightly-outdated == 'true' }}
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - name: Start the nightly build
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: gh workflow run release.yml --repo "$GH_REPO" --ref main

@@ -1,0 +1,6 @@
+{# What the form just submitted did, if one was. #}
+{% match outcome %}
+{% when Some(Ok(saved)) %}<div class="alert alert-ok">{{ saved }}</div>
+{% when Some(Err(error)) %}<div class="alert alert-error">{{ error|fmt("{:#}") }}</div>
+{% when None %}
+{% endmatch %}

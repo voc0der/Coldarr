@@ -1,0 +1,50 @@
+{#
+The live status of an apply run - the library's on the Plan page, the
+downloads one on the Downloads page. Polls for itself while running.
+#}
+{% import "icons.html" as icon %}
+<div id="apply-status" {% if running %}hx-get="{{ poll }}" hx-trigger="every 2s" hx-swap="outerHTML"{% endif %}>
+<div class="card apply-progress{% if failed > 0 %} apply-progress-errors{% else if !running %} apply-progress-complete{% endif %}">
+  <div class="apply-progress-heading">
+    <div><span class="apply-progress-percent">{{ percent }}<span>%</span></span> <span class="muted">of plan processed</span></div>
+    <div class="apply-progress-time">
+      <span class="muted">{% if syncing_jellyfin %}Final library update{% else if running %}Estimated time remaining{% else %}Move result{% endif %}</span>
+      <strong>{% if syncing_jellyfin %}Updating Jellyfin…{% else if !running && failed > 0 %}Finished with errors{% else %}{{ remaining }}{% endif %}</strong>
+    </div>
+  </div>
+  <div class="apply-progress-track" role="progressbar" aria-label="Plan processed" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{{ percent }}" aria-valuetext="{{ percent }}% of plan processed; {{ moved }} moved, {{ failed }} failed">
+    <div id="apply-progress-fill" class="apply-progress-fill{% if running %} is-running{% endif %}" style="width: {{ percent }}%"></div>
+  </div>
+  <div class="apply-progress-details muted">
+    <span>{{ moved + failed }} of {{ moves.len() }} moves processed{% if let Some(size) = total_size %} · {{ size }} planned{% endif %}</span>
+    <span>{{ elapsed }} move time</span>
+  </div>
+  <div class="apply-progress-status">
+    {% if syncing_jellyfin %}<span class="badge badge-warn">{{ icon::loader() }} moves finished - updating Jellyfin artwork for each moved item</span>{% else if running %}<span class="badge badge-warn">{{ icon::loader() }} running - one move at a time{% if !one_at_a_time %} per destination volume{% endif %}</span>{% else if failed > 0 %}<span class="badge badge-danger">{{ icon::x_circle() }} finished with errors{% if let Some(at) = finished %} at {{ at|minute }}{% endif %}</span>{% else %}<span class="badge badge-ok">{{ icon::check_circle() }} finished{% if let Some(at) = finished %} at {{ at|minute }}{% endif %}</span>{% endif %}
+    <span>{{ moved }} moved, {{ failed }} failed</span>
+  </div>
+  {% if !hint.is_empty() %}<p class="apply-progress-hint muted">{{ hint }}</p>{% endif %}
+  {% if !note.is_empty() %}<p class="apply-progress-hint muted">{{ note }}</p>{% endif %}
+</div>
+<div class="card overflow-table">
+<table>
+<thead><tr><th>Title</th><th>Destination</th><th>Status</th></tr></thead>
+<tbody>
+{% for entry in moves %}
+<tr>
+  <td>{{ entry.title }}</td>
+  <td class="mono">{{ entry.to }}</td>
+  <td>
+    {% match entry.status %}
+    {% when MoveStatus::Pending %}<span class="badge badge-muted">{{ icon::minus_circle() }} pending</span>
+    {% when MoveStatus::Moving %}<span class="badge badge-warn">{{ icon::loader() }} moving</span>
+    {% when MoveStatus::Done %}<span class="badge badge-ok">{{ icon::check_circle() }} done</span>
+    {% when MoveStatus::Failed %}<span class="badge badge-danger">{{ icon::x_circle() }} failed: {{ entry.error }}</span>
+    {% endmatch %}
+  </td>
+</tr>
+{% endfor %}
+</tbody>
+</table>
+</div>
+</div>

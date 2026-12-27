@@ -1,0 +1,63 @@
+{% extends "layout.html" %}
+{% import "icons.html" as icon %}
+{% block title %}History{% endblock %}
+{% block content %}
+<h1>History</h1>
+<p class="muted">Every move Coldarr has executed, most recent first. Also used to enforce the cooldown window.</p>
+
+{% if let Some(error) = error %}<div class="alert alert-error">{{ error|fmt("{:#}") }}</div>{% endif %}
+
+{% if !rows.is_empty() %}
+<button type="button" class="btn btn-primary" onclick="document.getElementById('verify-dialog').showModal()">{{ icon::shield_check() }} Verify sizes on this page</button>
+<p class="muted">Re-checks each row below against Radarr/Sonarr - catches transfers left half-done by a crash. A mismatch isn't necessarily a problem (cold storage often compresses or drops extras), just worth a look.</p>
+
+<dialog id="verify-dialog">
+  <form method="post" action="/history/verify">
+    <input type="hidden" name="page" value="{{ page }}">
+    <h2>Verify sizes</h2>
+    <p class="muted">Choose how thorough the check should be.</p>
+
+    <div class="verify-option">
+      <button type="submit" name="mode" value="quick" class="btn btn-primary">Quick</button>
+      <p class="hint">Asks Radarr/Sonarr what they already have on record. Fast, but if a transfer stalled very recently, Radarr/Sonarr might not have noticed yet.</p>
+    </div>
+
+    <div class="verify-option">
+      <button type="submit" name="mode" value="complete" class="btn">Complete</button>
+      <p class="hint">Asks Radarr/Sonarr to rescan the folder first, then Coldarr walks the actual media file(s) on disk itself and counts the real bytes - reflects exactly what's physically there. Slower, especially over network storage.</p>
+    </div>
+
+    <button type="button" class="btn" onclick="document.getElementById('verify-dialog').close()">Cancel</button>
+  </form>
+</dialog>
+{% endif %}
+
+<div class="card overflow-table">
+<table>
+<thead><tr><th>When</th><th>Title</th><th>Links</th><th>App</th><th>From</th><th>To</th><th>Size</th></tr></thead>
+<tbody>
+{% for (record, links) in rows %}
+<tr>
+  <td>{{ record.moved_at|minute }}</td>
+  <td>{{ record.title }}</td>
+  <td>{{ icon::links(links) }}</td>
+  <td>{{ record.arr_app }}</td>
+  <td>{{ record.from_tier }} <span class="mono muted">{{ record.from_path }}</span></td>
+  <td>{{ record.to_tier }} <span class="mono muted">{{ record.to_path }}</span></td>
+  <td>{{ record.size_bytes|gb }}</td>
+</tr>
+{% else %}
+<tr><td colspan="7" class="muted">No moves recorded yet.</td></tr>
+{% endfor %}
+</tbody>
+</table>
+</div>
+
+{% if pages > 1 %}
+<p class="muted">
+  Page {{ page }} of {{ pages }} ({{ total }} moves total)
+  {% if page > 1 %} &nbsp; <a href="/history?page={{ page - 1 }}">{{ icon::chevron_left() }} Newer</a>{% endif %}
+  {% if page < pages %} &nbsp; <a href="/history?page={{ page + 1 }}">Older {{ icon::chevron_right() }}</a>{% endif %}
+</p>
+{% endif %}
+{% endblock %}

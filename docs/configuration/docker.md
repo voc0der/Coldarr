@@ -35,7 +35,7 @@ container.
 ### Web server
 
 `COLDARR_LISTEN_ADDR`
-:   Address `serve` listens on, in Go's `host:port` form - a bare port number
+:   Address `serve` listens on, in `host:port` form - a bare port number
     is normalized to `:port` (all interfaces), but anything else must include
     the colon yourself, e.g. `0.0.0.0:8555` or `127.0.0.1:8555`. Default
     `:8478`.
@@ -115,14 +115,14 @@ container.
 
 `COLDARR_SETTLE_CHECK_INTERVAL` / `COLDARR_SETTLE_STABLE_CHECKS` / `COLDARR_SETTLE_MAX_WAIT`
 :   Tune how long `apply` waits for a move to actually land on disk before
-    starting the next one queued for the same volume (Go duration strings,
-    e.g. `5s`/`6h`). Defaults suit typical local disks; raise `MAX_WAIT` for
+    starting the next one queued for the same volume (durations such as
+    `5s`, `1h30m` or `6h`). Defaults suit typical local disks; raise `MAX_WAIT` for
     very large files on slow/network storage.
 
 `COLDARR_JELLYFIN_RESOLVE_TIMEOUT` / `COLDARR_JELLYFIN_RESOLVE_INTERVAL`
 :   How long `apply` waits, after the moves finish, for Jellyfin to index
-    each item at its new path so its artwork can be refreshed (Go duration
-    strings; defaults `15m` / `10s`, the interval backing off to a minute
+    each item at its new path so its artwork can be refreshed (durations;
+    defaults `15m` / `10s`, the interval backing off to a minute
     between polls). Raise the timeout if you see
     `no Jellyfin item appeared at ... within` in the logs - see
     [Jellyfin](jellyfin.md#refresh-timeouts).

@@ -1,0 +1,55 @@
+{% import "icons.html" as icon %}
+<!doctype html>
+<html lang="en">
+<head>
+{% include "partials/head.html" %}
+<title>Coldarr - {% block title %}{% endblock %}</title>
+<script src="/static/htmx.min.js"></script>
+</head>
+<body>
+<nav>
+  <a class="brand" href="/"><img src="/static/icon-512.png" alt="" class="brand-icon">Coldarr</a>
+  <a href="/">{{ icon::dashboard() }} Dashboard</a>
+  {% if nav.library %}<a href="/plan">{{ icon::plan() }} Plan</a>{% endif %}
+  {% if nav.downloads %}<a href="/downloads">{{ icon::download() }} Downloads</a>{% endif %}
+  {% if nav.library %}<a href="/history">{{ icon::history() }} History</a>{% endif %}
+  <a href="/settings">{{ icon::settings() }} Settings</a>
+</nav>
+<main>
+{% block content %}{% endblock %}
+</main>
+<script>
+(function () {
+  {#
+  Mark only the single best-matching link "current" within a given set
+  - e.g. on /history/verify/status, both /history and a plain prefix
+  test would match, so pick the longest (most specific) match instead of
+  marking multiple links at once. Run this separately over the top nav
+  and the settings subnav, so e.g. /settings/tiers marks both "Settings"
+  (top nav) and "Tiers" (subnav) as current - a single combined pass
+  would let the subnav's longer URL match steal aria-current away from
+  the top-level Settings link.
+  #}
+  var path = location.pathname;
+  function markCurrent(selector) {
+    var best = null;
+    document.querySelectorAll(selector).forEach(function (a) {
+      var href = a.getAttribute("href");
+      var matches = href === "/" ? path === "/" : (path === href || path.startsWith(href + "/"));
+      if (matches && (!best || href.length > best.getAttribute("href").length)) {
+        best = a;
+      }
+    });
+    if (best) best.setAttribute("aria-current", "page");
+  }
+  {#
+  The brand link also points at "/" (same as Dashboard) but isn't a
+  page nav link, so it's excluded - otherwise it ties with Dashboard and
+  wins for being first in the DOM.
+  #}
+  markCurrent("nav a[href]:not(.brand)");
+  markCurrent(".subnav a[href]");
+})();
+</script>
+</body>
+</html>

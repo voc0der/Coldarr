@@ -1,4 +1,4 @@
-/coldarr
+/target/
 coldarr.yaml
 # ...except the gallery harness's, which is a fixture, not a local config
 !tools/gallery/coldarr.yaml

@@ -12,48 +12,33 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-latest
+    env:
+      # renovate: datasource=crate depName=cargo-llvm-cov
+      CARGO_LLVM_COV_VERSION: 0.9.4
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: go.mod
-
-      - name: Build
-        run: go build ./...
-
-      - name: Vet
-        run: go vet ./...
+      # The Rust that builds the release image: the Dockerfile's rust tag.
+      - name: Install the release image's Rust
+        run: |
+          version="$(sed -n 's/^FROM .*rust:\([0-9][0-9.]*\).*/\1/p' Dockerfile)"
+          test -n "$version"
+          rustup toolchain install "$version" --profile minimal --component clippy,llvm-tools,rustfmt
+          rustup default "$version"
 
       - name: Check formatting
-        run: |
-          unformatted=$(gofmt -l .)
-          if [ -n "$unformatted" ]; then
-            echo "The following files are not gofmt-formatted:"
-            echo "$unformatted"
-            exit 1
-          fi
+        run: cargo fmt --check
 
-      # go test ./... -race, failing below 100% statement coverage.
+      - name: Lint
+        run: cargo clippy --locked --all-targets -- --deny warnings
+
+      # The whole test suite, failing while any line is uncovered.
       - name: Test and coverage
-        run: scripts/coverage.sh --check
-
-  lint:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: go.mod
-
-      - uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
-        with:
-          version: v2.16.0
+        run: |
+          cargo install --locked "cargo-llvm-cov@$CARGO_LLVM_COV_VERSION"
+          scripts/coverage.sh --check
 
   docker-build:
     runs-on: ubuntu-latest

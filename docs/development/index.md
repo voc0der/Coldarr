@@ -6,36 +6,42 @@ release. If you just want to run Coldarr, see the [quick start](../getting-start
 ## Building
 
 ```sh
-go build -o coldarr ./cmd/coldarr
+cargo build --release   # target/release/coldarr
 ```
 
-Go 1.26+. No other build-time dependencies - the web GUI's assets
-(templates, CSS, htmx, icons) are all embedded via `//go:embed`, and the
-release Docker image is a standard multi-stage build (see `Dockerfile`).
+Rust 1.95+ and a C compiler, which builds the cryptography library
+([aws-lc-rs](https://github.com/aws/aws-lc-rs)). The web GUI's templates, CSS,
+htmx and icons are all built into the binary, and the release Docker image is a
+multi-stage build that cross-compiles for each architecture (see `Dockerfile`).
+
+The source is one crate. `src/main.rs` only calls `src/cli/`, and each other
+module under `src/` starts with a comment saying what it's for: `engine` ties the
+rest together for the CLI, `webui` and `scheduler` alike, `scoring` and `planner`
+decide what should move, `mover` carries it out, and `arrapi`, `jellyfin` and `qbit`
+talk to the other apps. The web GUI's pages are in `templates/`, and the files it
+serves as they are in `static/`.
 
 ## Testing
 
-For Go changes, all of these should be clean before opening a PR. CI runs
+For Rust changes, all of these should be clean before opening a PR. CI runs
 these checks as well:
 
 ```sh
-go build ./...
-go vet ./...
-gofmt -l .          # should print nothing
-scripts/coverage.sh --check   # go test ./... -race, at 100% coverage
-go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0 run ./...
+cargo fmt --check
+cargo clippy --all-targets -- --deny warnings
+scripts/coverage.sh --check   # the whole test suite, at 100% coverage
 ```
 
-Statement coverage must be 100%: the coverage script fails, in CI too, while any
-statement is uncovered. See [Contributing](contributing.md#coverage).
+`cargo test` runs the tests alone. Line coverage must be 100%: the coverage script
+fails, in CI too, while any line is uncovered. It needs one extra tool; see
+[Contributing](contributing.md#coverage).
 
-Every package has tests, including `cmd/coldarr` (run through its real
-command line) and the `internal/webui` handlers (driven with `httptest`
-against fake Radarr/Sonarr/Lidarr/Jellyfin/qBittorrent servers and a fake
-OIDC provider). What
-tests can't tell you is how a page looks - `internal/webui` is a set of Go
-`html/template` pages with no JS framework, so verifying a UI change still
-means actually running the server and looking at it:
+Every module has tests, including `src/cli/` (run through its real command line, and
+in `tests/` as a separate process) and the `src/webui/` handlers (called directly,
+against fake Radarr/Sonarr/Lidarr/Jellyfin/qBittorrent servers and a fake OIDC
+provider). What tests can't tell you is how a page looks - the web GUI is a set of
+[Askama](https://askama.rs) templates with no JS framework, so verifying a UI change
+still means actually running the server and looking at it:
 
 1. Build a throwaway `coldarr.yaml` pointing tiers at temp directories, and
    (if the change needs library data) seed a `history.json` and/or stand up
@@ -44,7 +50,7 @@ means actually running the server and looking at it:
    `/qualityprofile`, `/queue`, `/movie/{id}`, `PUT /movie/editor`, and the
    `/series` equivalents) to exercise inventory/scoring/planning/apply
    end-to-end without touching a real Radarr/Sonarr instance.
-2. Run `go run ./cmd/coldarr --config <path> serve --listen :<port>` in the
+2. Run `cargo run -- --config <path> serve --listen :<port>` in the
    background.
 3. Drive it with a headless browser (Playwright works well - `chromium-cli`
    if available, otherwise the Python/Node `playwright` package directly)
@@ -69,8 +75,8 @@ fixture's library and downloads. Moves really copy between those drives over a f
 seconds, so apply, settle, and landing confirmation all run for real. Each
 drive is its own mount, so `require_mount`, shared-volume detection, and
 the dead-drive check behave as they do in production. It's a separate Go
-module (go-fuse never touches Coldarr's own `go.mod`) and needs Docker
-with FUSE on the host, plus Playwright for capturing.
+module, written in Go, and needs Docker with FUSE on the host, plus Playwright
+for capturing.
 
 ```sh
 tools/gallery/run.sh                      # every scene, light + dark, into docs/assets/screenshots/
@@ -90,8 +96,8 @@ and `tools/gallery/coldarr.yaml` (tiers, policy, schedules).
 The fake qBittorrent supports the reads, moves, and seed relabels these
 scenes use; it does not implement deletion. Its tracker hosts and download
 names are fictional, and it never contacts a tracker. The capture checks
-browser errors and the expected Downloads states as it goes. To run the
-gallery module's own Go checks, use the commands above from `tools/gallery/`.
+browser errors and the expected Downloads states as it goes. After changing the
+gallery module, run `go vet ./...` and `gofmt -l .` in `tools/gallery/`.
 
 ## Documentation
 
@@ -100,14 +106,14 @@ for installation, local previews, strict builds, and GitHub Pages setup.
 
 ## CI/CD
 
-- `.github/workflows/ci.yml` - on every PR and push to `main`: `go build`,
-  `go vet`, a `gofmt -l` check, `go test -race`, `golangci-lint` (config in
-  `.golangci.yml` - standard linters plus `bodyclose`, `errorlint`,
-  `gosec`, `misspell`, `unconvert`, `unparam`), and a Docker build (not
-  pushed) that Grype scans for fixable high or critical vulnerabilities.
-- The security workflows - Semgrep, CodeQL, Dependency Audit (`govulncheck`
-  and `pip-audit`), Gitleaks, zizmor, Fuzz, ZAP, and a scheduled Container
-  Scan of both published architectures. See
+- `.github/workflows/ci.yml` - on every PR and push to `main`: formatting,
+  Clippy, the tests with their coverage, and a Docker build (not pushed) that Grype
+  scans for fixable high or critical vulnerabilities.
+  This and the other workflows install the Rust release named by the Dockerfile's
+  `rust` tag, so what's checked is what ships.
+- The security workflows - Semgrep, CodeQL, Dependency Audit (`cargo-audit`,
+  `govulncheck` and `pip-audit`), Gitleaks, zizmor, Fuzz, ZAP, and a scheduled
+  Container Scan of both published architectures. See
   [Security checks](contributing.md#security-checks) for what each finds,
   when it runs, and how to run it locally.
 - `.github/workflows/docs.yml` - builds the Zensical site in strict mode on
@@ -115,9 +121,9 @@ for installation, local previews, strict builds, and GitHub Pages setup.
   `main` to GitHub Pages. See [publishing setup](documentation.md#publishing).
 - `.github/workflows/renovate.yml` - runs Renovate (config in
   `.github/renovate.json5`) hourly, after every push to `main`, and when CI
-  or another PR workflow finishes on a `renovate/*` branch. It keeps Go
-  modules, GitHub Actions (pinned by commit), the Dockerfiles' base images,
-  the scanners the workflows pin, and the documentation dependency up to date.
+  or another PR workflow finishes on a `renovate/*` branch. It keeps the
+  crates, the gallery's Go modules, GitHub Actions (pinned by commit), the
+  Dockerfiles' base images, the scanners the workflows pin, and the documentation dependency up to date.
   Minor and patch updates share one PR, which merges on its own once CI passes and the release is 3 days
   old; majors wait for approval on the Dependency Dashboard issue. Security
   fixes skip the wait: Renovate opens them from the repo's Dependabot alerts
@@ -131,7 +137,7 @@ for installation, local previews, strict builds, and GitHub Pages setup.
   multi-arch (amd64/arm64) image to both
   `ghcr.io/voc0der/coldarr` and `docker.io/voc0der/coldarr`, tagged with
   the release version, its `major.minor`, and `latest` (skipped for
-  prereleases). Also runnable manually via `workflow_dispatch`. GHCR
+  prereleases). Run by hand, it publishes a [nightly](#nightly-images) instead. GHCR
   authenticates with the repo's built-in `GITHUB_TOKEN` - no setup needed.
   Docker Hub needs two repo-level settings under Settings > Secrets and
   variables > Actions:
@@ -177,6 +183,30 @@ build and publish the Docker image. To ship a new version:
    Docker steps. If its vulnerability scan fails, nothing is pushed; see
    [Security checks](contributing.md#security-checks).
 
+## Nightly images
+
+`nightly` is an image of what's coming in the next release, for trying it early.
+Label a pull request **nightly** before merging it, and `nightly-on-merge.yml` starts
+`release.yml` on `main` once it's in. That builds and scans the image just as for a
+release, then updates these tags on GHCR and Docker Hub:
+
+- `nightly`
+- `nightly-YYYY-MM-DD`, the UTC date it was built
+- `sha-<short commit>`, the commit it was built from
+
+It never touches `latest` or a version's tags. Merging without the label, or labeling
+after the merge, publishes nothing.
+
+To publish one by hand, run the workflow on `main`, or on a branch that isn't merged
+yet to try that:
+
+```sh
+gh workflow run release.yml --repo voc0der/Coldarr --ref main
+```
+
+Nothing builds nightly on a schedule. When the Container Scan finds a vulnerability
+in it that has a fix, it starts a new nightly of `main` itself.
+
 ## Roadmap (not yet implemented)
 
 - Plex support alongside Jellyfin
@@ -187,9 +217,9 @@ build and publish the Docker image. To ship a new version:
 - Editing policy thresholds (tags, cooldown, score threshold) through the
   GUI, not just tiers/connections/notifications/scheduler
 - Translations for the web GUI - it's English-only today, with strings
-  written directly into the `html/template` pages rather than pulled from
+  written directly into the templates rather than pulled from
   a message catalog. Planned approach is Weblate (hosted, free for open
   source), which would need: extracting GUI strings into a catalog format
-  it can translate (e.g. go-i18n/gotext), a Weblate component pointed at
+  it can translate (e.g. Fluent or gettext), a Weblate component pointed at
   this repo, and a language switcher in the GUI. Not started - no catalog,
   no Weblate project, no switcher yet.

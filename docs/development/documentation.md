@@ -29,7 +29,7 @@ newer and install the pinned documentation dependency:
     ```
 
 The Python environment is only for documentation. Building Coldarr itself
-still requires only Go.
+still requires only Rust and a C compiler.
 
 ## Preview
 
@@ -69,7 +69,7 @@ are ignored by Git and excluded from the Docker build context.
   Snippets include them in the site at build time, avoiding duplicate copies.
   Missing snippet files fail the build.
 - Link to source code on GitHub when it is outside `docs/`. Repository-relative
-  links to Go files do not exist in the generated site.
+  links to source files do not exist in the generated site.
 
 ## Publishing
 

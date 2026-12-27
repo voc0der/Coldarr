@@ -1,0 +1,64 @@
+{% extends "layout.html" %}
+{% import "icons.html" as icon %}
+{% block title %}Storage tiers{% endblock %}
+{% block content %}
+{% include "partials/settings_subnav.html" %}
+<h1>Storage tiers</h1>
+<p class="muted">A storage tier is a named policy applied to one or more physical paths. Hot storage is never steered toward a target usage level, though grow-risk items reclaimed from cold still respect its max. Cold tiers get packed toward their target, falling back to their max as a last resort, never crossing it. If two paths (even across different tiers) turn out to be the same physical volume, Coldarr detects that automatically and treats their capacity as shared - see "Shares volume with" below.</p>
+
+{% include "partials/outcome.html" %}
+
+<p><a class="btn btn-primary" href="/settings/tiers/new">{{ icon::plus() }} Add storage tier</a></p>
+
+{% for (tier, paths) in tiers %}
+<div class="card">
+  <div class="btn-row" style="justify-content: space-between">
+    <h2 style="margin:0">{{ tier.name }} {{ icon::role(tier.role) }}{% if tier.is_downloads() %} <span class="badge badge-muted">{{ icon::download() }} downloads</span>{% endif %}</h2>
+    <div class="btn-row">
+      <a class="btn" href="/settings/tiers/{{ tier.name|segment }}/edit">{{ icon::pencil() }} Edit</a>
+      <form method="post" action="/settings/tiers/{{ tier.name|segment }}/delete" onsubmit="return confirm('Delete storage tier {{ tier.name|js }}? This does not delete any media.')">
+        <button type="submit" class="btn btn-danger">{{ icon::trash() }} Delete</button>
+      </form>
+    </div>
+  </div>
+  <p class="hint">
+    {% if tier.is_downloads() %}
+    {% if tier.is_cold() %}seed storage &middot; target {{ tier.target_used_percent|pct }} / max {{ tier.max_used_percent|pct }}{% else %}download drive{% endif %} &middot;
+    {% if tier.allow_deletes %}<span class="text-warn">not read-only - Coldarr may delete orphaned files here</span>{% else %}read-only{% endif %} &middot;
+    {% else %}
+    media: {% for media in tier.media %}{{ media }} {% endfor %} &middot;
+    {% if tier.is_cold() %}target {{ tier.target_used_percent|pct }} / max {{ tier.max_used_percent|pct }}{% else %}reclaim max {{ tier.effective_max_used_percent()|pct }} {% if tier.max_used_percent == 0.0 %}(default){% else %}(configured){% endif %}{% endif %} &middot;
+    {% endif %}
+    {% if tier.require_mount %}requires its own mounted drive{% else %}no mount check{% endif %}
+  </p>
+  <table>
+  <thead><tr><th>Path</th><th>Used %</th><th>Status</th><th>Shares volume with</th></tr></thead>
+  <tbody>
+  {% for path in paths %}
+  <tr>
+    <td class="mono">{{ path.path }}</td>
+    {% match path.usage %}
+    {% when Ok(usage) %}
+    <td>{{ usage.used_percent|pct }}</td>
+    <td><span class="badge badge-ok">{{ icon::check_circle() }} available</span></td>
+    {% when Err(error) %}
+    <td class="muted">-</td>
+    <td><span class="badge badge-danger">{{ icon::x_circle() }} {{ error|fmt("{:#}") }}</span></td>
+    {% endmatch %}
+    {% if !path.shares_with.is_empty() %}
+    <td><span class="badge badge-warn">{{ icon::alert_triangle() }} shares a disk</span> <span class="mono muted">{% for other in path.shares_with %}{{ other }} {% endfor %}</span></td>
+    {% else %}
+    <td class="muted">-</td>
+    {% endif %}
+  </tr>
+  {% endfor %}
+  </tbody>
+  </table>
+</div>
+{% else %}
+<div class="card empty-state">
+  {{ icon::tiers() }}
+  <div class="title">No storage tiers configured yet</div>
+</div>
+{% endfor %}
+{% endblock %}

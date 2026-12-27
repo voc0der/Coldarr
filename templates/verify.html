@@ -1,0 +1,12 @@
+{% extends "layout.html" %}
+{% block title %}Verify sizes{% endblock %}
+{% block content %}
+<h1>Verify sizes</h1>
+<p class="muted">Re-checks each moved item's current size against Radarr/Sonarr, to catch transfers left half-done by a crash.</p>
+
+{% if let Some(status) = status %}
+{{ status|safe }}
+{% else %}
+<div class="card muted">No verification has been run yet. Go to <a href="/history">History</a> to start one.</div>
+{% endif %}
+{% endblock %}

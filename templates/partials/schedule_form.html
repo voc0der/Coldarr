@@ -1,0 +1,47 @@
+{% let key = form.task.key() %}
+<div class="card">
+  <h2 style="margin-top:0">{{ form.task.label() }}</h2>
+  <p class="hint">{{ form.task.hint() }}</p>
+  {% if let Some(error) = form.error %}<div class="alert alert-error">{{ error|fmt("{:#}") }}</div>{% endif %}
+  <p class="muted">{% if form.last_ran.is_zero() %}Never run yet.{% else %}Last ran: {{ form.last_ran|minute }}{% endif %}</p>
+  <form class="stacked" method="post" action="/settings/scheduler/{{ key }}">
+    <div class="checkbox-row">
+      <input type="checkbox" id="enabled-{{ key }}" name="enabled" {% if form.schedule.enabled %}checked{% endif %}>
+      <label for="enabled-{{ key }}" style="font-weight:400">Enabled</label>
+    </div>
+    <div>
+      <label for="unit-{{ key }}">Recurrence</label>
+      <select id="unit-{{ key }}" name="unit">
+        <option value="daily" {% if form.schedule.unit == Unit::Daily %}selected{% endif %}>Daily</option>
+        <option value="hourly" {% if form.schedule.unit == Unit::Hourly %}selected{% endif %}>Hourly</option>
+      </select>
+    </div>
+    <div>
+      <label for="every-{{ key }}">Every</label>
+      <input type="number" id="every-{{ key }}" name="every" min="1" value="{{ form.schedule.every }}">
+      <p class="hint">Day(s) if Recurrence is Daily, hour(s) if Hourly.</p>
+    </div>
+    <div>
+      <label for="at-{{ key }}">At</label>
+      <input type="time" id="at-{{ key }}" name="at" value="{{ form.schedule.at }}">
+      <p class="hint">24h local time - only used when Recurrence is Daily.</p>
+    </div>
+    {% if let Some(restore) = form.restore_user_data %}
+    <div class="scheduler-followup">
+      <div class="checkbox-row">
+        <input type="checkbox" id="start-userdata-restore" name="start_userdata_restore_after_move" {% if *restore %}checked{% endif %}>
+        <label for="start-userdata-restore">On completion, start Restore user data after move</label>
+      </div>
+      <a href="https://github.com/voc0der/jellyfin-plugin-restore-userdata-after-move" target="_blank" rel="noopener noreferrer">(required plugin)</a>
+    </div>
+    {% endif %}
+    <div class="btn-row">
+      <button type="submit" class="btn btn-primary">Save</button>
+    </div>
+  </form>
+  {% if let Some(label) = form.task.run_now_label() %}
+  <form method="post" action="/settings/scheduler/{{ key }}/run" style="margin-top:0.75rem">
+    <button type="submit" class="btn">{{ label }}</button>
+  </form>
+  {% endif %}
+</div>
