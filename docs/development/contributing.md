@@ -38,7 +38,7 @@ runs on PRs to the `workflow_run` list in
 | --- | --- | --- |
 | Semgrep Security Analysis | Insecure code patterns, from Semgrep's `auto` rules | PRs, pushes to `main`, weekly |
 | CodeQL | Rust and JavaScript data-flow problems ([below](#codeql-scans)) | PRs, pushes to `main` |
-| Dependency Audit | Known vulnerabilities in Rust crates (cargo-audit), the gallery's Go modules (govulncheck) and the documentation's Python packages (pip-audit) | PRs, pushes to `main`, three times a week |
+| Dependency Audit | Known vulnerabilities in Rust crates (cargo-audit) and the documentation's Python packages (pip-audit) | PRs, pushes to `main`, three times a week |
 | Gitleaks | Credentials in committed changes: a PR's or a push's own commits, or the whole history | PRs, pushes to `main`, weekly |
 | zizmor | Workflow problems such as injection, broad permissions, persisted credentials, and unpinned actions | PRs and pushes that change `.github/`, weekly |
 | Fuzz | Inputs that break a security property of a parser or validator ([below](#fuzz-tests)) | PRs that change Rust code; three nights a week after `main` changes |
@@ -66,23 +66,18 @@ docker run --rm -v "$PWD:/src" \
 ```
 
 **Dependency Audit.** cargo-audit fails on any known vulnerability in a crate that
-`Cargo.lock` names; unmaintained and yanked crates are only listed. govulncheck
-checks the screenshot gallery's own Go module in `tools/gallery`, and fails when its
-code calls a vulnerable function; vulnerable modules it never calls are only listed.
-Standard-library results depend on the Go release running the scan, so CI uses the
-gallery image's Go (the `golang` tag in `tools/gallery/Dockerfile`, at its latest
-patch), not the minimum in `go.mod`.
+either `Cargo.lock` names, Coldarr's or the screenshot gallery's; unmaintained and
+yanked crates are only listed.
 pip-audit fails on any known vulnerability in the packages
 `requirements-docs.txt` installs. Update the dependency rather than ignoring an
 advisory; Renovate opens security updates without the usual three-day wait.
-Locally, govulncheck checks your own Go installation's standard library:
+Locally:
 
 ```sh
 workflow=.github/workflows/dependency-audit.yml
 cargo install --locked "cargo-audit@$(sed -n 's/^ *CARGO_AUDIT_VERSION: //p' $workflow)"
 cargo audit
-govulncheck="golang.org/x/vuln/cmd/govulncheck@$(sed -n 's/^ *GOVULNCHECK_VERSION: //p' $workflow)"
-(cd tools/gallery && go run "$govulncheck" ./...)
+cargo audit --file tools/gallery/Cargo.lock
 uvx --from "pip-audit==$(sed -n 's/^ *PIP_AUDIT_VERSION: //p' $workflow)" pip-audit -r requirements-docs.txt
 ```
 

@@ -242,7 +242,8 @@ def preflight(state, work, suite, version):
     for language in LANGUAGES:
         execute(state, work, f"resolve-{language}", ["codeql", "resolve", "queries",
                 query_suite(language, suite)], version)
-    execute(state, work, "rust-dependencies", ["cargo", "metadata", "--locked", "--format-version=1"], version)
+    for label, manifest in (("rust-dependencies", "Cargo.toml"), ("gallery-dependencies", "tools/gallery/Cargo.toml")):
+        execute(state, work, label, ["cargo", "metadata", "--locked", "--format-version=1", "--manifest-path", manifest], version)
 
 
 def query_suite(language, suite):

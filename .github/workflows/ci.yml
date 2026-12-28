@@ -40,6 +40,34 @@ jobs:
           cargo install --locked "cargo-llvm-cov@$CARGO_LLVM_COV_VERSION"
           scripts/coverage.sh --check
 
+  # The screenshot gallery harness is a crate of its own.
+  gallery:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: tools/gallery
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The Rust that builds the gallery image: its Dockerfile's rust tag.
+      - name: Install the gallery image's Rust
+        run: |
+          version="$(sed -n 's/^FROM .*rust:\([0-9][0-9.]*\).* AS gallery$/\1/p' Dockerfile)"
+          test -n "$version"
+          rustup toolchain install "$version" --profile minimal --component clippy,rustfmt
+          rustup default "$version"
+
+      - name: Check formatting
+        run: cargo fmt --check
+
+      - name: Lint
+        run: cargo clippy --locked --all-targets -- --deny warnings
+
+      - name: Test
+        run: cargo test --locked
+
   docker-build:
     runs-on: ubuntu-latest
     steps:

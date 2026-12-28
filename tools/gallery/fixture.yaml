@@ -52,7 +52,7 @@ drives:
 
 # qBittorrent downloads: ready moves (including a cross-seed), settling,
 # downloading, held by import/AutoTMM/missing files, and already seeding.
-# Names and tracker hosts are fictional. Files are sparse, like the library.
+# Names and tracker hosts are fictional.
 downloads:
   - {name: Lanterns.1968, root: /downloads/movies, size: 36.8GiB, category: movies, completed_days_ago: 8, seeded_days: 7, imported_by: radarr, imported: true}
   - {name: Lanterns.1968, root: /downloads/movies, size: 36.8GiB, category: movies, tags: [cross-seed], completed_days_ago: 7, seeded_days: 6, imported_by: radarr, imported: true, trackers: [archive.example.net]}

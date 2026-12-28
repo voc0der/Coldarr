@@ -1,4 +1,4 @@
-/target/
+target/
 coldarr.yaml
 # ...except the gallery harness's, which is a fixture, not a local config
 !tools/gallery/coldarr.yaml
@@ -10,7 +10,6 @@ connections.enc.json
 docker-compose.yml
 .env
 *.tmp
-coverage.out
 __pycache__/
 
 # Zensical documentation builds and local Python environments
