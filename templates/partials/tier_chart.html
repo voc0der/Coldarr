@@ -1,0 +1,55 @@
+{% import "icons.html" as icon %}
+<div class="card tier-chart">
+{% for (section, bars) in self.sections() %}
+<section class="tier-section">
+  {% match section %}
+  {% when Section::Hot %}<h3 class="tier-hot">{{ icon::flame() }} Hot <span>runoff, not a dial</span></h3>
+  {% when Section::Cold %}<h3 class="tier-cold">{{ icon::snowflake() }} Cold <span>packed toward target</span></h3>
+  {% when Section::Downloads %}<h3>{{ icon::download() }} Downloads <span>land on hot, seed from cold</span></h3>
+  {% endmatch %}
+  {% for bar in bars %}
+  {% let tier = &bar.row().tier %}
+  <div class="tier-bar {% if tier.is_cold() %}tier-cold{% else %}tier-hot{% endif %}">
+    <div class="tier-bar-name">
+      <div class="icon-label">{{ icon::hdd() }} <strong>{{ tier.name }}</strong>{% if tier.is_downloads() %} {{ icon::role(tier.role) }}{% endif %}</div>
+      {% for row in &bar.rows %}<div class="mono muted">{{ row.path }}</div>{% endfor %}
+    </div>
+    {% match bar.row().usage %}
+    {% when Ok(usage) %}
+    {% let over = bar.row().over(usage) %}
+    <div class="tier-bar-percent{% if over %} text-danger{% endif %}">{{ usage.used_percent|pct }}</div>
+    <div class="tier-meter" role="meter" tabindex="0" aria-label="{{ tier.name }} disk used" aria-valuenow="{{ usage.used_percent|fmt("{:.1}") }}" aria-valuetext="{{ usage.used_percent|pct }} used, {{ usage.free_bytes|size }} free of {{ usage.total_bytes|size }}">
+      <div class="tier-track">
+        {% if tier.is_cold() %}<div class="tier-past-max" style="left:{{ tier.max_used_percent }}%"></div>{% endif %}
+        <div class="tier-used" style="width:{{ usage.used_percent|fmt("{:.2}") }}%"></div>
+        {% if tier.is_cold() && over %}<div class="tier-over" style="left:{{ tier.max_used_percent }}%;width:{{ (usage.used_percent - tier.max_used_percent)|fmt("{:.2}") }}%"></div>{% endif %}
+      </div>
+      {% if tier.is_cold() %}<div class="tier-target" style="left:{{ tier.target_used_percent }}%"></div>{% endif %}
+      <dl class="tier-tip">
+        <dt>Used</dt><dd>{{ usage.used_bytes|gb }}</dd>
+        <dt>Free</dt><dd>{{ usage.free_bytes|gb }}</dd>
+        {% if tier.is_cold() %}
+        <dt>Room to target</dt><dd>{{ usage.room_under(*tier.target_used_percent)|gb }}</dd>
+        <dt>Room to max</dt><dd>{{ usage.room_under(*tier.max_used_percent)|gb }}</dd>
+        {% else if !tier.is_downloads() %}
+        <dt>Reclaim max</dt><dd>{{ tier.effective_max_used_percent() }}%</dd>
+        {% endif %}
+      </dl>
+    </div>
+    <div class="tier-bar-notes">
+      <span>{{ usage.free_bytes|size }} free of {{ usage.total_bytes|size }}</span>
+      {% if tier.is_cold() %}<span class="tier-limits"><span class="key-target">target {{ tier.target_used_percent }}%</span> <span{% if tier.max_used_percent < 100.0 %} class="key-max"{% endif %}>max {{ tier.max_used_percent }}%</span></span>{% endif %}
+    </div>
+    {% when Err(error) %}
+    <div class="tier-bar-percent muted">-</div>
+    <div class="tier-meter"><div class="tier-track tier-track-off"></div></div>
+    <div class="tier-bar-notes text-danger">{{ icon::x_circle() }} <span>{{ error }}</span></div>
+    {% endmatch %}
+    {% let shares_with = bar.shares_with() %}
+    {% if !shares_with.is_empty() %}<div class="tier-bar-notes"><span class="icon-label">{{ icon::link() }} same disk as {{ shares_with.join(", ") }}</span></div>{% endif %}
+    {% if let Some(why) = bar.wedged() %}<div class="tier-bar-notes"><span class="badge badge-warn" title="{{ why }}">{{ icon::alert_triangle() }} full of content Coldarr can't move</span></div>{% endif %}
+  </div>
+  {% endfor %}
+</section>
+{% endfor %}
+</div>

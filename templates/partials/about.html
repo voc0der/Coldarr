@@ -1,0 +1,14 @@
+<dialog id="about" class="about" aria-labelledby="about-name" onclick="if (event.target === this) this.close()">
+  <div class="about-body">
+    <img src="/static/icon-192.png" alt="" class="about-icon">
+    <h2 id="about-name">Coldarr</h2>
+    <p class="muted">{{ env!("COLDARR_VERSION") }}</p>
+    <dl>
+      <dt>Author</dt><dd><a href="https://github.com/voc0der" target="_blank" rel="noopener">voc0der</a></dd>
+      <dt>Source</dt><dd><a href="https://github.com/voc0der/Coldarr" target="_blank" rel="noopener">voc0der/Coldarr</a></dd>
+      <dt>Help</dt><dd><a href="https://voc0der.github.io/Coldarr/" target="_blank" rel="noopener">Documentation</a></dd>
+      <dt>License</dt><dd><a href="https://github.com/voc0der/Coldarr/blob/main/LICENSE.md" target="_blank" rel="noopener">GPL-3.0</a></dd>
+    </dl>
+    <form method="dialog"><button class="btn">Close</button></form>
+  </div>
+</dialog>

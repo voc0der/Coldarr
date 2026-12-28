@@ -24,6 +24,15 @@ pub fn gb(bytes: impl Into<i128>) -> String {
     format!("{:.1} GB", bytes.into() as f64 / (1u64 << 30) as f64)
 }
 
+/// A size for reading at a glance: in TB once there's that much of it.
+pub fn size(bytes: u64) -> String {
+    const TB: u64 = 1 << 40;
+    if bytes < TB {
+        return gb(bytes);
+    }
+    format!("{:.1} TB", bytes as f64 / TB as f64)
+}
+
 /// Filesystem usage for `path`, which must exist.
 pub fn stat(path: &str) -> anyhow::Result<Usage> {
     let stat = rustix::fs::statvfs(path).with_context(|| format!("statfs {path}"))?;
@@ -216,6 +225,12 @@ impl Usage {
 }
 
 impl Usage {
+    /// How much more can be written before passing `ceiling` percent used.
+    pub fn room_under(&self, ceiling: f64) -> u64 {
+        let capacity = (self.used_bytes + self.free_bytes) as f64;
+        ((capacity * ceiling / 100.0) as u64).saturating_sub(self.used_bytes)
+    }
+
     /// Whether `size_bytes` more would fit, both in the space there is to write and
     /// without passing `ceiling` percent used. Nothing fits where the size isn't
     /// known.
@@ -325,6 +340,27 @@ short line
         assert!(!used(95).fits(10, 100.0));
         assert!(used(50).fits(30, 80.0));
         assert!(!used(50).fits(31, 80.0));
+    }
+
+    #[test]
+    fn room_is_what_fits_under_the_ceiling() {
+        let usage = Usage {
+            total_bytes: 110,
+            used_bytes: 50,
+            free_bytes: 50,
+            ..Usage::default()
+        };
+        assert_eq!(usage.room_under(80.0), 30, "of what can be written to");
+        assert_eq!(usage.room_under(40.0), 0);
+    }
+
+    #[test]
+    fn sizes_change_unit_at_a_terabyte() {
+        const GB: u64 = 1 << 30;
+        assert_eq!(size(0), "0.0 GB");
+        assert_eq!(size(1023 * GB), "1023.0 GB");
+        assert_eq!(size(1024 * GB), "1.0 TB");
+        assert_eq!(size(37_253 * GB), "36.4 TB");
     }
 
     #[test]

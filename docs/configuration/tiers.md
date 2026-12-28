@@ -104,4 +104,5 @@ sync the way a manually-declared grouping could if a mount changes later.
 Paths sharing a volume show up flagged as such in `report`, the Dashboard,
 and the Storage tiers page, and the planner treats their capacity as one shared
 pool: moving into one is reflected on the other, so it can never
-double-commit the same disk across two differently-named destinations.
+double-commit the same disk across two differently-named destinations. The
+Dashboard's chart gives paths of the same tier that share a volume a single bar.

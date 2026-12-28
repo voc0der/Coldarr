@@ -76,6 +76,55 @@ struct Row {
     wedged: Option<String>,
 }
 
+/// The sections of the tier chart.
+#[derive(Clone, Copy, PartialEq)]
+enum Section {
+    Hot,
+    Cold,
+    /// Both roles together: downloads land on one and seed from the other.
+    Downloads,
+}
+
+impl Section {
+    fn of(tier: &Tier) -> Section {
+        if tier.is_downloads() {
+            Section::Downloads
+        } else if tier.is_cold() {
+            Section::Cold
+        } else {
+            Section::Hot
+        }
+    }
+}
+
+/// One disk in the tier chart: a tier's paths that share it fill up as one, so they get
+/// one bar between them.
+struct Bar<'a> {
+    /// Never empty.
+    rows: Vec<&'a Row>,
+}
+
+impl Bar<'_> {
+    /// Stands for the whole bar in all that its rows have in common.
+    fn row(&self) -> &Row {
+        self.rows[0]
+    }
+
+    fn holds(&self, path: &str) -> bool {
+        self.rows.iter().any(|row| row.path == path)
+    }
+
+    /// The paths of other tiers that are on this disk too.
+    fn shares_with(&self) -> Vec<&str> {
+        let shared = self.row().shares_with.iter().map(String::as_str);
+        shared.filter(|path| !self.holds(path)).collect()
+    }
+
+    fn wedged(&self) -> Option<&str> {
+        self.rows.iter().find_map(|row| row.wedged.as_deref())
+    }
+}
+
 /// Tiers sharing a physical disk get the same color, assigned in the order they're
 /// configured - so the same config always paints the same colors. Skips the hues that mean
 /// ok and danger elsewhere (green, red), so a link is never mistaken for a status.
@@ -123,6 +172,37 @@ impl Server {
 }
 
 impl Dashboard {
+    /// Whether the chart is what Storage tiers opens with. It shows how hot and cold storage
+    /// fill up against each other, so until there's a tier of each the table says more. Goes
+    /// by what's configured, so a drive dropping out doesn't switch the view.
+    fn charted(&self) -> bool {
+        let any = |cold| self.rows.iter().any(|row| row.tier.is_cold() == cold);
+        any(true) && any(false)
+    }
+
+    /// The chart's sections that have anything in them, in the order they're shown.
+    fn sections(&self) -> Vec<(Section, Vec<Bar<'_>>)> {
+        let sections = [Section::Hot, Section::Cold, Section::Downloads];
+        let sections = sections.map(|section| (section, self.bars(section)));
+        let filled = sections.into_iter().filter(|(_, bars)| !bars.is_empty());
+        filled.collect()
+    }
+
+    fn bars(&self, section: Section) -> Vec<Bar<'_>> {
+        let mut bars: Vec<Bar> = Vec::new();
+        let rows = self.rows.iter();
+        for row in rows.filter(|row| Section::of(&row.tier) == section) {
+            let same_disk = |bar: &&mut Bar| {
+                bar.row().tier.name == row.tier.name && bar.row().shares_with.contains(&row.path)
+            };
+            match bars.iter_mut().find(same_disk) {
+                Some(bar) => bar.rows.push(row),
+                None => bars.push(Bar { rows: vec![row] }),
+            }
+        }
+        bars
+    }
+
     fn fill(&mut self, engine: &Engine) -> anyhow::Result<()> {
         self.connected = Connected {
             radarr: engine.radarr.is_some(),

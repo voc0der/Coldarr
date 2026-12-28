@@ -37,6 +37,11 @@ pub fn gb(bytes: impl Bytes, _: &dyn Values) -> Result<String> {
 }
 
 #[askama::filter_fn]
+pub fn size(bytes: impl Borrow<u64>, _: &dyn Values) -> Result<String> {
+    Ok(diskusage::size(*bytes.borrow()))
+}
+
+#[askama::filter_fn]
 pub fn pct(percent: impl Borrow<f64>, _: &dyn Values) -> Result<String> {
     Ok(format!("{:.1}%", percent.borrow()))
 }

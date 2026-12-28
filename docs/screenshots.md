@@ -5,8 +5,8 @@ site's color scheme.
 
 ## Dashboard
 
-![Dashboard: library and download counts, service connection status including qBittorrent, and every tier path's used and total space](assets/screenshots/dashboard-light.png#gh-light-mode-only)
-![Dashboard: library and download counts, service connection status including qBittorrent, and every tier path's used and total space](assets/screenshots/dashboard-dark.png#gh-dark-mode-only)
+![Dashboard: library and download counts, service connection status including qBittorrent, and a bar for each storage tier's disk, with its target and max marked](assets/screenshots/dashboard-light.png#gh-light-mode-only)
+![Dashboard: library and download counts, service connection status including qBittorrent, and a bar for each storage tier's disk, with its target and max marked](assets/screenshots/dashboard-dark.png#gh-dark-mode-only)
 
 ## Plan
 
