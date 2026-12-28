@@ -35,11 +35,42 @@
   </div>
 </div>
 
+<div class="tier-views">
 <div class="section-header">
   <h2>Storage tiers</h2>
-  <a href="/settings/tiers">{{ icon::tiers() }} manage storage tiers</a>
+  <div class="section-actions">
+    {% if !rows.is_empty() %}
+    <div class="view-toggle" role="radiogroup" aria-label="Show storage tiers as">
+      <label><input type="radio" name="tier-view" value="chart" autocomplete="off"{% if self.charted() %} checked{% endif %}><span>{{ icon::chart() }} Chart</span></label>
+      <label><input type="radio" name="tier-view" value="table" autocomplete="off"{% if !self.charted() %} checked{% endif %}><span>{{ icon::table() }} Table</span></label>
+    </div>
+    {% endif %}
+    <a href="/settings/tiers">{{ icon::tiers() }} manage storage tiers</a>
+  </div>
 </div>
-<div class="card overflow-table">
+{% if !rows.is_empty() %}
+<script>
+(function () {
+  {#
+  Whichever view was picked last in this browser wins over the one the server chose. This
+  runs before the views below are parsed, so the other one never flashes up first. Storage
+  can be turned off in the browser, and then a pick just lasts until the page is left.
+  #}
+  var key = "coldarr-tier-view";
+  var views = document.querySelectorAll("input[name=tier-view]");
+  var saved = null;
+  try { saved = localStorage.getItem(key); } catch (e) {}
+  views.forEach(function (view) {
+    if (view.value === saved) view.checked = true;
+    view.addEventListener("change", function () {
+      try { localStorage.setItem(key, view.value); } catch (e) {}
+    });
+  });
+})();
+</script>
+{% include "partials/tier_chart.html" %}
+{% endif %}
+<div class="card overflow-table tier-table">
 <table>
 <thead><tr><th>Tier</th><th>Role</th><th>Path</th><th>Used</th><th>Total</th><th>Target / Max</th><th>Status</th></tr></thead>
 <tbody>
@@ -70,5 +101,6 @@
 {% endfor %}
 </tbody>
 </table>
+</div>
 </div>
 {% endblock %}

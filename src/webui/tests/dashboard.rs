@@ -43,6 +43,8 @@ fn each_tier_path_and_item_is_accounted_for() {
         &[
             "Quality-cutoff status has never been scanned",
             "path /unplugged does not exist - is the drive mounted?",
+            "Hot <span>",
+            "Cold <span>",
             "reclaim max 99.0% (configured)",
             "reclaim max 97.0% (default)",
             "95.0% / 100.0%",
@@ -52,7 +54,80 @@ fn each_tier_path_and_item_is_accounted_for() {
     assert_eq!(page.matches("tier-link tier-link-1").count(), 3);
     assert_eq!(page.matches("</svg> connected").count(), 1);
     assert_eq!(page.matches("not configured").count(), 2);
-    assert_lacks(&page, &["Lidarr", "qBittorrent", "on seed storage"]);
+    assert_lacks(
+        &page,
+        &[
+            "Lidarr",
+            "qBittorrent",
+            "on seed storage",
+            "Downloads <span>",
+        ],
+    );
+}
+
+/// The Storage tiers view a page opens with.
+fn opens_with(page: &str) -> &str {
+    let (before, _) = page.split_once("\" autocomplete=\"off\" checked>").unwrap();
+    before.rsplit('"').next().unwrap()
+}
+
+/// How many disks the chart has a bar for, and how many of those can't be measured.
+fn bars(page: &str) -> (usize, usize) {
+    let count = |class| page.matches(class).count();
+    (
+        count("<div class=\"tier-bar "),
+        count("tier-track tier-track-off"),
+    )
+}
+
+#[test]
+fn the_chart_opens_once_theres_hot_and_cold_storage() {
+    let mut setup = Setup::new();
+    setup.tier("hot", TierDomain::Library, TierRole::Hot);
+    let cold = setup.at("cold");
+    let site = setup.sign_in();
+    let page = site.page("/");
+    assert_eq!(opens_with(&page), "table");
+    assert_eq!(bars(&page), (1, 0));
+
+    // Configured is enough: a drive that's missing doesn't change the view.
+    site.configure(|config| {
+        config.tiers.push(Tier {
+            name: "cold".into(),
+            role: TierRole::Cold,
+            paths: vec![cold],
+            media: vec![MediaType::Movie],
+            target_used_percent: 92.5,
+            max_used_percent: 95.0,
+            ..Tier::default()
+        });
+    });
+    let page = site.page("/");
+    assert_eq!(opens_with(&page), "chart");
+    assert_eq!(bars(&page), (2, 1));
+}
+
+#[test]
+fn a_tiers_paths_on_one_disk_are_one_bar() {
+    let (mut setup, _radarr) = Setup::library();
+    let more = setup.at("more");
+    std::fs::create_dir(&more).unwrap();
+    setup.config.tiers[0].paths.push(more.clone());
+    setup.config.tiers[1].target_used_percent = 92.5;
+    let (hot, cold) = (setup.at("hot"), setup.at("cold"));
+
+    // The test's folders are all on one disk, but each tier still gets its own bar.
+    let page = setup.sign_in().page("/");
+    assert_eq!(bars(&page), (2, 0));
+    assert_has(
+        &page,
+        &[
+            &format!("same disk as {cold}<"),
+            &format!("same disk as {hot}, {more}<"),
+            "target 92.5%",
+            "max 100%",
+        ],
+    );
 }
 
 #[test]
@@ -73,6 +148,7 @@ fn what_couldnt_be_read_is_said() {
 fn an_empty_install_says_where_to_start() {
     let page = Setup::new().sign_in().page("/");
     assert_has(&page, &["No storage tiers configured yet"]);
+    assert_lacks(&page, &["tier-view\"", "tier-chart"]);
     assert_eq!(page.matches("not configured").count(), 3);
 }
 
@@ -99,12 +175,22 @@ fn downloads_are_summed_up() {
         assert_eq!(count(&page, label), 1, "{label}");
     }
     assert_eq!(count(&page, "on seed storage"), 1);
-    assert_has(&page, &["qBittorrent", "downloads land here"]);
+    assert_has(
+        &page,
+        &["qBittorrent", "downloads land here", "Downloads <span>"],
+    );
+    assert_eq!((opens_with(&page), bars(&page)), ("chart", (2, 0)));
     // A downloads-only install has no library to count. And seed storage that holds
     // nothing but Coldarr's downloads isn't stuck.
     assert_lacks(
         &page,
-        &["library items", "full of content Coldarr can't move"],
+        &[
+            "library items",
+            "full of content Coldarr can't move",
+            "Hot <span>",
+            "Cold <span>",
+            "tier-over",
+        ],
     );
 
     // Seed storage capped below what's already there, none of it Coldarr's to move.
@@ -117,7 +203,11 @@ fn downloads_are_summed_up() {
         .unwrap();
     assert_has(
         &site.page("/"),
-        &["full of content Coldarr can't move", "text-danger"],
+        &[
+            "full of content Coldarr can't move",
+            "text-danger",
+            "tier-over",
+        ],
     );
 
     // Without qBittorrent, the rest of the dashboard still shows.
@@ -126,4 +216,23 @@ fn downloads_are_summed_up() {
         &site.page("/"),
         &["Couldn&#39;t read downloads", "Storage tiers", "ssd"],
     );
+}
+
+#[test]
+fn about_says_whose_it_is_and_which_version() {
+    let site = Setup::new().sign_in();
+    for path in ["/", "/settings/auth"] {
+        assert_has(
+            &site.page(path),
+            &[
+                "aria-label=\"About Coldarr\"",
+                env!("COLDARR_VERSION"),
+                "href=\"https://github.com/voc0der\"",
+                "href=\"https://github.com/voc0der/Coldarr\"",
+            ],
+        );
+    }
+    // Not for anyone who hasn't signed in to see.
+    site.cookies.borrow_mut().clear();
+    assert_lacks(&text(&site.get("/login")), &["about"]);
 }

@@ -19,6 +19,12 @@ Once signed in:
 
 - **Dashboard** - tier usage/space allotment, library item counts by
   decision (protected/hot/cold), downloads by state, connection status.
+  **Storage tiers** switches between two views, and your browser remembers
+  the one you pick:
+    - **Chart** - a bar for each disk, with a mark at a cold tier's target and
+      hatching past its max. Paths of one tier that share a disk share a bar.
+      This is the view it opens with once you have both a hot and a cold tier.
+    - **Table** - a row for each path, with exact sizes and limits.
 - **Plan** - the same dry-run preview as the CLI's `plan`, with an Apply
   button (confirm dialog, then executes through Radarr/Sonarr) and live
   progress of the current (or most recent) apply run, auto-refreshing
@@ -46,6 +52,9 @@ Once signed in:
       or background scans on a schedule - see
       [features](../features.md#keeping-tabs-on-it-without-watching-it) for
       details.
+
+The info icon in the top right corner of every page shows which version of
+Coldarr is running, with links to its source and documentation.
 
 The [screenshot gallery](../screenshots.md) shows each of these pages.
 

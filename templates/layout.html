@@ -14,10 +14,12 @@
   {% if nav.downloads %}<a href="/downloads">{{ icon::download() }} Downloads</a>{% endif %}
   {% if nav.library %}<a href="/history">{{ icon::history() }} History</a>{% endif %}
   <a href="/settings">{{ icon::settings() }} Settings</a>
+  <button type="button" class="about-button" aria-label="About Coldarr" title="About" onclick="document.getElementById('about').showModal()">{{ icon::info() }}</button>
 </nav>
 <main>
 {% block content %}{% endblock %}
 </main>
+{% include "partials/about.html" %}
 <script>
 (function () {
   {#
