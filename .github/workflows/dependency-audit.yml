@@ -1,7 +1,7 @@
 name: Dependency Audit
 
-# Known vulnerabilities in Rust crates, Go modules and documentation packages. New advisories appear
-# without any change here, so this also runs three times a week.
+# Known vulnerabilities in Rust crates and documentation packages. New advisories appear without any
+# change here, so this also runs three times a week.
 on:
   pull_request:
     branches: [main]
@@ -34,48 +34,13 @@ jobs:
           rustup toolchain install "$version" --profile minimal
           rustup default "$version"
 
-      # Fails on a known vulnerability in any crate Cargo.lock names. Unmaintained
-      # and yanked crates are only listed.
+      # Fails on a known vulnerability in any crate Cargo.lock names, Coldarr's or the
+      # screenshot gallery's. Unmaintained and yanked crates are only listed.
       - name: cargo-audit
         run: |
           cargo install --locked "cargo-audit@$CARGO_AUDIT_VERSION"
           cargo audit
-
-  # The screenshot gallery harness is a Go module of its own.
-  gallery:
-    name: Gallery's Go modules
-    runs-on: ubuntu-latest
-    env:
-      # renovate: datasource=go depName=golang.org/x/vuln
-      GOVULNCHECK_VERSION: v1.11.0
-      GOTOOLCHAIN: local
-      GOTELEMETRY: 'off'
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      # Standard-library findings depend on the Go release running the scan, and
-      # go.mod names only the oldest one that builds. Scan with the gallery image's
-      # Go instead: its Dockerfile's golang tag, at its latest patch.
-      - name: Read the gallery image's Go version
-        id: go
-        run: |
-          version="$(sed -n 's/^FROM golang:\([0-9][0-9.]*\).*/\1/p' tools/gallery/Dockerfile)"
-          test -n "$version"
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version: ${{ steps.go.outputs.version }}
-          check-latest: true
-          cache: false
-
-      # Fails when the code calls a vulnerable function. Vulnerable modules it
-      # never calls are only listed.
-      - name: govulncheck
-        working-directory: tools/gallery
-        run: go run "golang.org/x/vuln/cmd/govulncheck@$GOVULNCHECK_VERSION" ./...
+          cargo audit --file tools/gallery/Cargo.lock
 
   docs:
     name: Documentation packages

@@ -29,6 +29,7 @@ allow it to be analyzed under. Keeping analysis local does not change those term
 python3 dev/codeql/scan.py install
 rustup component add rust-src
 cargo fetch --locked
+cargo fetch --locked --manifest-path tools/gallery/Cargo.toml
 python3 dev/codeql/scan.py doctor
 python3 dev/codeql/scan.py scan
 ```
@@ -63,8 +64,7 @@ reads the source without building Coldarr, but it does run the dependencies' bui
 scripts and procedural macros, inside the sandbox, to see the code they generate.
 It doesn't execute the application or tests. Rust test code is left out: `tests/`
 folders, files named `tests.rs` or `*_tests.rs`, and everything under `#[cfg(test)]`. JavaScript analysis includes the
-embedded UI sources. The separate gallery Go module is covered by Dependency Audit
-and Semgrep, not by this scan.
+embedded UI sources. The screenshot gallery in `tools/gallery` is scanned too.
 
 The scan prints a unique run directory containing:
 

@@ -69,14 +69,14 @@ still means actually running the server and looking at it:
 
 `tools/gallery/` runs Coldarr, built from your checkout, against a fake
 world in one container: FUSE "drives" whose `statfs` reports whatever
-capacity and usage `fixture.yaml` asks for (a 16TB satellite at 89% costs a
-few KB of sparse files), and fake Radarr/Sonarr/Jellyfin/qBittorrent serving the
-fixture's library and downloads. Moves really copy between those drives over a few
-seconds, so apply, settle, and landing confirmation all run for real. Each
-drive is its own mount, so `require_mount`, shared-volume detection, and
-the dead-drive check behave as they do in production. It's a separate Go
-module, written in Go, and needs Docker with FUSE on the host, plus Playwright
-for capturing.
+capacity and usage `fixture.yaml` asks for (they keep only file names and sizes,
+so a 16TB satellite at 89% costs nothing), and fake
+Radarr/Sonarr/Jellyfin/qBittorrent serving the fixture's library and downloads.
+Moves really copy between those drives over a few seconds, so apply, settle, and
+landing confirmation all run for real. Each drive is its own mount, so
+`require_mount`, shared-volume detection, and the dead-drive check behave as they
+do in production. It's a separate Rust crate with its own `Cargo.lock`, and needs
+Docker with FUSE on the host, plus Playwright for capturing.
 
 ```sh
 tools/gallery/run.sh                      # every scene, light + dark, into docs/assets/screenshots/
@@ -97,7 +97,13 @@ The fake qBittorrent supports the reads, moves, and seed relabels these
 scenes use; it does not implement deletion. Its tracker hosts and download
 names are fictional, and it never contacts a tracker. The capture checks
 browser errors and the expected Downloads states as it goes. After changing the
-gallery module, run `go vet ./...` and `gofmt -l .` in `tools/gallery/`.
+gallery crate, run its own checks, as CI does, in `tools/gallery/`:
+
+```sh
+cargo fmt --check
+cargo clippy --all-targets -- --deny warnings
+cargo test
+```
 
 ## Documentation
 
@@ -107,12 +113,13 @@ for installation, local previews, strict builds, and GitHub Pages setup.
 ## CI/CD
 
 - `.github/workflows/ci.yml` - on every PR and push to `main`: formatting,
-  Clippy, the tests with their coverage, and a Docker build (not pushed) that Grype
-  scans for fixable high or critical vulnerabilities.
+  Clippy, the tests with their coverage, the same checks of the gallery crate
+  without coverage, and a Docker build (not pushed) that Grype scans for fixable
+  high or critical vulnerabilities.
   This and the other workflows install the Rust release named by the Dockerfile's
   `rust` tag, so what's checked is what ships.
-- The security workflows - Semgrep, CodeQL, Dependency Audit (`cargo-audit`,
-  `govulncheck` and `pip-audit`), Gitleaks, zizmor, Fuzz, ZAP, and a scheduled
+- The security workflows - Semgrep, CodeQL, Dependency Audit (`cargo-audit`
+  and `pip-audit`), Gitleaks, zizmor, Fuzz, ZAP, and a scheduled
   Container Scan of both published architectures. See
   [Security checks](contributing.md#security-checks) for what each finds,
   when it runs, and how to run it locally.
@@ -122,7 +129,7 @@ for installation, local previews, strict builds, and GitHub Pages setup.
 - `.github/workflows/renovate.yml` - runs Renovate (config in
   `.github/renovate.json5`) hourly, after every push to `main`, and when CI
   or another PR workflow finishes on a `renovate/*` branch. It keeps the
-  crates, the gallery's Go modules, GitHub Actions (pinned by commit), the
+  crates (Coldarr's and the gallery's), GitHub Actions (pinned by commit), the
   Dockerfiles' base images, the scanners the workflows pin, and the documentation dependency up to date.
   Minor and patch updates share one PR, which merges on its own once CI passes and the release is 3 days
   old; majors wait for approval on the Dependency Dashboard issue. Security

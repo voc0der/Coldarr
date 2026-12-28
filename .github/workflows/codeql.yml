@@ -49,7 +49,9 @@ jobs:
         run: python3 -m unittest discover -s dev/codeql -p 'test_*.py' -v
 
       - name: Prepare Rust dependencies
-        run: cargo fetch --locked
+        run: |
+          cargo fetch --locked
+          cargo fetch --locked --manifest-path tools/gallery/Cargo.toml
 
       - name: Install the latest CodeQL bundle
         run: python3 dev/codeql/scan.py install

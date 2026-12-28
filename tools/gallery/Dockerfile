@@ -25,17 +25,20 @@ ARG VERSION=dev
 RUN touch src/lib.rs src/main.rs \
   && COLDARR_VERSION="${VERSION}" cargo build --release --locked --bin coldarr
 
-FROM golang:1.27-alpine AS gallery
+FROM rust:1.100-alpine AS gallery
+RUN apk add --no-cache musl-dev
 WORKDIR /src
-COPY tools/gallery/go.mod tools/gallery/go.sum ./
-RUN go mod download
-COPY tools/gallery/*.go ./
-RUN CGO_ENABLED=0 go build -trimpath -o /out/gallery .
+# Its dependencies alone, for the same reason.
+COPY tools/gallery/Cargo.toml tools/gallery/Cargo.lock ./
+RUN mkdir src && echo 'fn main() {}' > src/main.rs \
+  && cargo build --release --locked && rm -r src
+COPY tools/gallery/src/ src/
+RUN touch src/main.rs && cargo build --release --locked
 
 FROM alpine:3.25
 RUN apk add --no-cache ca-certificates curl tzdata
 COPY --from=coldarr /src/target/release/coldarr /usr/local/bin/
-COPY --from=gallery /out/gallery /usr/local/bin/
+COPY --from=gallery /src/target/release/gallery /usr/local/bin/
 COPY tools/gallery/fixture.yaml tools/gallery/coldarr.yaml tools/gallery/entrypoint.sh /gallery/
 RUN chmod +x /gallery/entrypoint.sh
 
