@@ -6,34 +6,23 @@ use anyhow::{Error, anyhow};
 
 use super::Engine;
 use crate::errors;
-use crate::jellyfin::{self, AddedDates, MovedItem};
+use crate::jellyfin::{self, MovedItem};
 use crate::mover::{MoveReporter, RunEntry};
 use crate::paths;
-use crate::planner::{MoveEntry, Plan};
+use crate::planner::MoveEntry;
 
 /// One apply run's Jellyfin work, done item by item as each move lands rather than once
-/// the run is over. It holds the date added of everything the plan moves, taken before
-/// the first move, and is the mover's [`MoveReporter`]: when a move is confirmed landed,
+/// the run is over. It is the mover's [`MoveReporter`]: when a move is confirmed landed,
 /// it reports the paths to Jellyfin, then in the background waits for Jellyfin to index
-/// the item at its new path, puts the item's dates back and refreshes it, while the next
-/// move runs. If Coldarr stops part way through a run, only items still waiting on
-/// Jellyfin miss that.
+/// the item at its new path and refreshes it, while the next move runs. If Coldarr stops
+/// part way through a run, only items still waiting on Jellyfin miss that.
 pub struct JellyfinFollowUp {
     jellyfin: Arc<jellyfin::Client>,
-    added: HashMap<String, AddedDates>,
     /// Each follow-up started, by landed path.
     running: Mutex<HashMap<String, JoinHandle<anyhow::Result<()>>>>,
 }
 
 impl JellyfinFollowUp {
-    /// The dates recorded for the folder an item moved from.
-    fn dates_for(&self, old_path: &str) -> AddedDates {
-        self.added
-            .get(&paths::clean(old_path))
-            .cloned()
-            .unwrap_or_default()
-    }
-
     /// Blocks until every follow-up started so far has finished, and returns their
     /// results by landed path.
     fn wait(&self) -> HashMap<String, anyhow::Result<()>> {
@@ -60,7 +49,6 @@ impl MoveReporter for JellyfinFollowUp {
             title: paths::base(new_path),
             old_path: old_path.to_string(),
             new_path: new_path.to_string(),
-            added_dates: self.dates_for(old_path),
         }];
         self.jellyfin.report_moved(&items)?;
         let jellyfin = self.jellyfin.clone();
@@ -74,44 +62,23 @@ impl MoveReporter for JellyfinFollowUp {
 }
 
 impl Engine {
-    /// Records the date Jellyfin shows as added for every movie and episode the plan is
-    /// about to move, and returns the follow-up to hand to [`Engine::arr_mover`] and
+    /// The follow-up of one apply run, to hand to [`Engine::arr_mover`] and
     /// [`Engine::notify_jellyfin_moved`]. `None` when Jellyfin isn't configured.
-    ///
-    /// Call it before the run starts. Jellyfin deletes each old item, and the old date
-    /// with it, as soon as it rescans the folder that item's move vacated.
-    ///
-    /// An error means some dates couldn't be read, and those items will show up under
-    /// Recently Added again. That's no reason to hold the run back, so the follow-up
-    /// comes back with whatever was read, for callers to log the error.
-    pub fn start_jellyfin_follow_up(
-        &self,
-        plan: &Plan,
-    ) -> (Option<Arc<JellyfinFollowUp>>, anyhow::Result<()>) {
-        let Some(jellyfin) = &self.jellyfin else {
-            return (None, Ok(()));
-        };
-        let (added, result) = if plan.entries.is_empty() {
-            (HashMap::new(), Ok(()))
-        } else {
-            let folders = plan.entries.iter().map(|entry| entry.item.path.as_str());
-            jellyfin.snapshot_added_dates(&folders.collect::<Vec<_>>())
-        };
-        let follow_up = JellyfinFollowUp {
-            jellyfin: jellyfin.clone(),
-            added,
+    pub fn start_jellyfin_follow_up(&self) -> Option<Arc<JellyfinFollowUp>> {
+        let jellyfin = self.jellyfin.clone()?;
+        Some(Arc::new(JellyfinFollowUp {
+            jellyfin,
             running: Mutex::default(),
-        };
-        (Some(Arc::new(follow_up)), result)
+        }))
     }
 
     /// Finishes the Jellyfin side of a completed apply run. Does nothing when Jellyfin
     /// isn't configured.
     ///
-    /// Most of it is already done: `follow_up` has been putting back each moved item's
-    /// date added and refreshing its artwork as each move landed. This waits for the last
-    /// of those, then does the same in one batch for any moved item that never got a
-    /// follow-up - its report to Jellyfin failed, or no follow-up was passed.
+    /// Most of it is already done: `follow_up` has been refreshing each moved item's
+    /// artwork as its move landed. This waits for the last of those, then does the same in
+    /// one batch for any moved item that never got a follow-up - its report to Jellyfin
+    /// failed, or no follow-up was passed.
     ///
     /// Per-item targeting is the point: a whole-library scan runs in Jellyfin's "Default"
     /// refresh mode, which only fills in artwork it thinks is missing and so cannot
@@ -149,9 +116,6 @@ impl Engine {
                 title: item.title.clone(),
                 old_path: item.path.clone(),
                 new_path: landed_path.clone(),
-                added_dates: follow_up
-                    .map(|f| f.dates_for(&item.path))
-                    .unwrap_or_default(),
             };
             if !m.reported {
                 unreported.push(moved.clone());
@@ -200,7 +164,6 @@ mod tests {
         let panics = thread::spawn(|| panic!("on purpose"));
         let follow_up = JellyfinFollowUp {
             jellyfin: Arc::new(jellyfin::Client::new("http://localhost", "key")),
-            added: HashMap::new(),
             running: Mutex::new([("/cold/A".to_string(), panics)].into()),
         };
         let results = follow_up.wait();

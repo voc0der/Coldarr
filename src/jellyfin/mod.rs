@@ -1,9 +1,8 @@
 //! Re-points Jellyfin at media Coldarr has moved between tiers, keeping each
-//! item's artwork and date added (see [`Client::report_moved`],
-//! [`Client::snapshot_added_dates`] and [`Client::resolve_and_refresh`]), reads
-//! Favorite status (matched back to Radarr/Sonarr items by path) so favorited
-//! items are kept on hot storage, and confirms connectivity. Jellyfin is a
-//! consumer of the library, never the mover.
+//! item's artwork (see [`Client::report_moved`] and
+//! [`Client::resolve_and_refresh`]), reads Favorite status (matched back to
+//! Radarr/Sonarr items by path) so favorited items are kept on hot storage, and
+//! confirms connectivity. Jellyfin is a consumer of the library, never the mover.
 
 mod moved;
 
@@ -12,15 +11,14 @@ use std::fmt;
 use std::time::Duration;
 
 use anyhow::{Context as _, anyhow, bail};
+use serde::Serialize;
 use serde::de::DeserializeOwned;
-use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::json;
 
 use crate::http::{self, Params};
 use crate::json::{api_structs, decode};
-use crate::time::Time;
 use crate::{logf, parallel, paths};
-pub use moved::{AddedDates, MovedItem};
+pub use moved::MovedItem;
 
 pub struct Client {
     base_url: String,
@@ -83,13 +81,8 @@ api_structs! { "PascalCase";
         server_name: String,
     }
 
-    struct UserPolicy {
-        is_administrator: bool,
-    }
-
     struct User {
         id: String,
-        policy: UserPolicy,
     }
 
     struct Item {
@@ -100,9 +93,6 @@ api_structs! { "PascalCase";
         /// [`Item::folder`]).
         #[serde(rename = "Type")]
         kind: String,
-        /// The item's date added, the one Recently Added sorts on. Zero unless
-        /// the request asked for the field.
-        date_created: Date,
     }
 
     struct Items {
@@ -122,38 +112,6 @@ impl Item {
             return paths::dir(&self.path);
         }
         paths::clean(&self.path)
-    }
-}
-
-/// An item, and a user it was listed for. Reading one item, or the episodes under
-/// a series, has to be done as a user who can see it.
-#[derive(Clone, Debug)]
-struct Listed {
-    item: Item,
-    user_id: String,
-}
-
-/// A date as Jellyfin writes it into JSON. Jellyfin stores UTC, but a value read
-/// back from its database can carry no DateTimeKind, and then goes out with no
-/// zone designator at all - so a bare timestamp is read as UTC rather than
-/// rejected.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-struct Date(Time);
-
-impl<'de> Deserialize<'de> for Date {
-    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        let raw = String::deserialize(d)?;
-        if raw.is_empty() {
-            return Ok(Date::default());
-        }
-        Time::parse(&raw)
-            .or_else(|_| Time::parse_bare_utc(&raw))
-            .map(Date)
-            .map_err(|_| {
-                serde::de::Error::custom(format!(
-                    "decoding Jellyfin date {raw:?}: not an ISO 8601 timestamp"
-                ))
-            })
     }
 }
 
@@ -380,13 +338,8 @@ impl Client {
     /// anything visible to at least one household member. Per-user lookups are
     /// independent, so they run concurrently rather than adding one round trip of
     /// network latency per user to every plan/dashboard page load.
-    ///
-    /// Administrators come first, so whenever one can see an item, later per-user
-    /// reads of it run as that administrator - the account least likely to have
-    /// episodes hidden from it by parental controls.
-    fn per_user_items(&self, query: &Params<'_>) -> anyhow::Result<Vec<Listed>> {
-        let mut users: Vec<User> = self.get("/Users", &[]).context("listing users")?;
-        users.sort_by_key(|user| !user.policy.is_administrator);
+    fn per_user_items(&self, query: &Params<'_>) -> anyhow::Result<Vec<Item>> {
+        let users: Vec<User> = self.get("/Users", &[]).context("listing users")?;
 
         let per_user: Vec<anyhow::Result<Items>> = parallel::map(&users, users.len(), |user| {
             self.get(&format!("/Users/{}/Items", user.id), query)
@@ -395,13 +348,10 @@ impl Client {
 
         let mut seen = HashSet::new();
         let mut listed = Vec::new();
-        for (user, items) in users.iter().zip(per_user) {
+        for items in per_user {
             for item in items?.items {
                 if !item.id.is_empty() && seen.insert(item.id.clone()) {
-                    listed.push(Listed {
-                        item,
-                        user_id: user.id.clone(),
-                    });
+                    listed.push(item);
                 }
             }
         }
@@ -423,35 +373,25 @@ impl Client {
         ])?;
         Ok(items
             .iter()
-            .filter(|listed| !listed.item.path.is_empty())
-            .map(|listed| listed.item.folder())
+            .filter(|item| !item.path.is_empty())
+            .map(Item::folder)
             .collect())
     }
 
     /// Every movie/series Jellyfin knows about, keyed by folder path (see
     /// [`Item::folder`]), mapped to Jellyfin's own internal item ID - used to
     /// build a deep link from a Radarr/Sonarr item into its Jellyfin entry, when
-    /// the two can be matched by path.
+    /// the two can be matched by path, and to find a moved item at its new path.
     pub fn library_item_ids(&self) -> anyhow::Result<HashMap<String, String>> {
-        let by_folder = self.items_by_folder("Path")?;
-        Ok(by_folder
-            .into_iter()
-            .map(|(folder, listed)| (folder, listed.item.id))
-            .collect())
-    }
-
-    /// Every movie/series Jellyfin knows about, keyed by folder path, carrying the
-    /// given comma-separated fields.
-    fn items_by_folder(&self, fields: &str) -> anyhow::Result<HashMap<String, Listed>> {
         let items = self.per_user_items(&[
             ("Recursive", "true"),
             ("IncludeItemTypes", "Movie,Series"),
-            ("Fields", fields),
+            ("Fields", "Path"),
         ])?;
         Ok(items
             .into_iter()
-            .filter(|listed| !listed.item.path.is_empty())
-            .map(|listed| (listed.item.folder(), listed))
+            .filter(|item| !item.path.is_empty())
+            .map(|item| (item.folder(), item.id))
             .collect())
     }
 }

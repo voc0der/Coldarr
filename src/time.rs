@@ -4,7 +4,7 @@
 use std::fmt;
 use std::time::Duration;
 
-use jiff::{SignedDuration, Timestamp, ZonedDateTime, civil, tz::TimeZone};
+use jiff::{SignedDuration, Timestamp, ZonedDateTime, tz::TimeZone};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 /// An instant. Its default is [`Time::ZERO`], which stands for "never" in
@@ -57,14 +57,6 @@ impl Time {
         self.local().strftime(layout).to_string()
     }
 
-    /// `strftime` formatting in UTC.
-    pub fn format_utc(self, layout: &str) -> String {
-        self.0
-            .to_zoned_datetime(TimeZone::UTC)
-            .strftime(layout)
-            .to_string()
-    }
-
     pub fn timestamp(self) -> Timestamp {
         self.0
     }
@@ -72,12 +64,6 @@ impl Time {
     /// Reads an RFC 3339 timestamp, whatever its offset.
     pub fn parse(s: &str) -> Result<Time, jiff::Error> {
         s.parse::<Timestamp>().map(Time)
-    }
-
-    /// Reads a timestamp with no zone designator as UTC.
-    pub fn parse_bare_utc(s: &str) -> Result<Time, jiff::Error> {
-        let at: civil::DateTime = s.parse()?;
-        Ok(Time(at.to_zoned_datetime(TimeZone::UTC)?.timestamp()))
     }
 }
 
@@ -205,12 +191,6 @@ mod tests {
         let a: Time = serde_json::from_str("\"2026-07-05T03:00:00.123456789-05:00\"").unwrap();
         let b = Time::parse("2026-07-05T08:00:00.123456789Z").unwrap();
         assert_eq!(a, b);
-        assert_eq!(
-            Time::parse_bare_utc("2026-07-05T08:00:00.1234567")
-                .unwrap()
-                .to_string(),
-            "2026-07-05T08:00:00.1234567Z"
-        );
         assert!(serde_json::from_str::<Time>("\"yesterday\"").is_err());
     }
 
