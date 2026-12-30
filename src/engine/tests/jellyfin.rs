@@ -5,7 +5,7 @@ use super::*;
 use crate::env::testing;
 use crate::model::MediaItem;
 use crate::mover::{MoveReporter as _, MoveStatus, RunEntry};
-use crate::planner::{MoveEntry, Plan};
+use crate::planner::MoveEntry;
 
 /// What a fake Jellyfin has been asked for, and how it answers.
 #[derive(Default)]
@@ -19,7 +19,6 @@ struct State {
     reported: Vec<String>,
     scans: usize,
     refreshed: Vec<String>,
-    dates_set: Vec<(String, String)>,
 }
 
 struct FakeJellyfin {
@@ -79,27 +78,17 @@ fn answer(state: &mut State, request: &Request) -> Reply {
         }
         ("GET", "/Users") => Reply::ok(r#"[{"Id": "u1"}]"#),
         ("GET", "/Users/u1/Items") => Reply::json(&json!({ "Items": state.items })),
-        ("GET", path) => {
-            let id = path.rsplit('/').next().unwrap();
-            let item = state.items.iter().find(|item| item["Id"] == id);
-            item.map_or_else(Reply::not_found, Reply::json)
-        }
         (_, path) => {
-            let path = path.strip_prefix("/Items/").unwrap();
-            match path.strip_suffix("/Refresh") {
-                Some(id) => state.refreshed.push(id.into()),
-                None => {
-                    let date = request.json()["DateCreated"].as_str().unwrap().to_string();
-                    state.dates_set.push((path.into(), date));
-                }
-            }
+            let id = path.strip_prefix("/Items/").unwrap();
+            let id = id.strip_suffix("/Refresh").unwrap();
+            state.refreshed.push(id.into());
             done()
         }
     }
 }
 
 fn item(id: &str, kind: &str, path: &str) -> Value {
-    json!({ "Id": id, "Type": kind, "Path": path, "DateCreated": "2026-09-30T02:15:00.0000000Z" })
+    json!({ "Id": id, "Type": kind, "Path": path })
 }
 
 fn entry(title: &str) -> MoveEntry {
@@ -121,13 +110,6 @@ fn entry(title: &str) -> MoveEntry {
     }
 }
 
-fn plan(titles: &[&str]) -> Plan {
-    Plan {
-        entries: titles.iter().map(|title| entry(title)).collect(),
-        ..Plan::default()
-    }
-}
-
 /// An entry that moved, and landed in the cold tier.
 fn moved(title: &str, reported: bool) -> RunEntry<MoveEntry> {
     let mut moved = RunEntry::pending(entry(title), String::new());
@@ -140,8 +122,7 @@ fn moved(title: &str, reported: bool) -> RunEntry<MoveEntry> {
 #[test]
 fn does_nothing_without_jellyfin() {
     let engine = Setup::new().engine();
-    let (follow_up, result) = engine.start_jellyfin_follow_up(&plan(&["Movie A"]));
-    assert!(follow_up.is_none() && result.is_ok());
+    assert!(engine.start_jellyfin_follow_up().is_none());
     assert!(engine.arr_mover(None).reporter.is_none());
     engine
         .notify_jellyfin_moved(&[moved("Movie A", false)], None)
@@ -170,20 +151,16 @@ fn reports_only_what_the_run_could_not() {
     assert_eq!(state.scans, 0);
 }
 
-/// The date goes back on the mover's landing signal for that item, not at the end of the run,
-/// so a run that stops part way through has only lost the items still waiting on Jellyfin.
-/// The end of the run then waits for that follow-up and does not repeat it.
+/// An item is followed up on the mover's landing signal for it, not at the end of the run, so
+/// a run that stops part way through has only lost the items still waiting on Jellyfin. The
+/// end of the run then waits for that follow-up and does not repeat it.
 #[test]
-fn puts_back_the_date_as_the_move_lands() {
-    let mut old = item("old", "Movie", "/hot/Movie A/Movie A.mkv");
-    old["DateCreated"] = json!("2021-03-14T12:00:00.0000000Z");
-    let jellyfin = FakeJellyfin::new(vec![old]);
+fn refreshes_as_the_move_lands() {
+    let jellyfin = FakeJellyfin::new(vec![item("old", "Movie", "/hot/Movie A/Movie A.mkv")]);
     jellyfin.state().items_after_report =
         Some(vec![item("new", "Movie", "/cold/Movie A/Movie A.mkv")]);
     let engine = jellyfin.engine("5s");
-    let (follow_up, result) = engine.start_jellyfin_follow_up(&plan(&["Movie A"]));
-    result.unwrap();
-    let follow_up = follow_up.unwrap();
+    let follow_up = engine.start_jellyfin_follow_up().unwrap();
 
     // The mover's landing signal, with the rest of the run still to go.
     let reporter = engine.arr_mover(Some(&follow_up)).reporter.unwrap();
@@ -198,9 +175,6 @@ fn puts_back_the_date_as_the_move_lands() {
         );
         std::thread::sleep(Duration::from_millis(5));
     }
-    let (id, date) = jellyfin.state().dates_set[0].clone();
-    assert_eq!(id, "new");
-    assert!(date.starts_with("2021-03-14T12:00:00"), "{date}");
 
     engine
         .notify_jellyfin_moved(&[moved("Movie A", true)], Some(&follow_up))
@@ -236,8 +210,7 @@ fn falls_back_to_a_library_scan() {
 fn a_failed_follow_up_is_surfaced_not_repeated() {
     let jellyfin = FakeJellyfin::new(Vec::new());
     let engine = jellyfin.engine("50ms");
-    let (follow_up, _) = engine.start_jellyfin_follow_up(&Plan::default());
-    let follow_up = follow_up.unwrap();
+    let follow_up = engine.start_jellyfin_follow_up().unwrap();
     follow_up
         .report_moved("/hot/Movie A", "/cold/Movie A")
         .unwrap();
@@ -259,8 +232,7 @@ fn a_failed_report_is_left_for_the_end_of_the_run() {
     let jellyfin = FakeJellyfin::new(vec![item("a", "Movie", "/cold/Movie A/Movie A.mkv")]);
     jellyfin.state().fail_reports = true;
     let engine = jellyfin.engine("5s");
-    let (follow_up, _) = engine.start_jellyfin_follow_up(&Plan::default());
-    let follow_up = follow_up.unwrap();
+    let follow_up = engine.start_jellyfin_follow_up().unwrap();
     assert!(
         follow_up
             .report_moved("/hot/Movie A", "/cold/Movie A")
@@ -275,14 +247,4 @@ fn a_failed_report_is_left_for_the_end_of_the_run() {
     let state = jellyfin.state();
     assert_eq!(state.reported, ["/hot/Movie A", "/cold/Movie A"]);
     assert_eq!((state.refreshed.len(), state.scans), (1, 0));
-}
-
-/// Dates that can't be read don't hold the run back.
-#[test]
-fn unreadable_dates_are_reported_with_a_usable_follow_up() {
-    let failing = Server::fixed(500, "boom");
-    let setup = Setup::new();
-    setup.connect("jellyfin", &failing.url);
-    let (follow_up, result) = setup.engine().start_jellyfin_follow_up(&plan(&["Movie A"]));
-    assert!(follow_up.is_some() && result.is_err());
 }

@@ -30,12 +30,7 @@ impl Session<'_> {
         }
 
         let _lock = Lock::acquire(&self.config_dir())?;
-        let (follow_up, dates) = engine.start_jellyfin_follow_up(&plan);
-        if let Err(err) = dates {
-            self.warn(format_args!(
-                "warning: reading Jellyfin's date added for the planned items: {err:#}"
-            ));
-        }
+        let follow_up = engine.start_jellyfin_follow_up();
 
         self.print("\nApplying - one move at a time per destination volume, so this can take a while for large plans:\n");
         let progress = mover::run(

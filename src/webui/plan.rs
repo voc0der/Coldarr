@@ -119,12 +119,7 @@ impl Server {
         restore_user_data: bool,
     ) -> anyhow::Result<Arc<ApplyRun<MoveEntry>>> {
         let lock = self.begin_apply(&engine)?;
-        let (follow_up, dates) = engine.start_jellyfin_follow_up(plan);
-        if let Err(err) = dates {
-            logf!(
-                "webui: reading Jellyfin's date added for the planned items failed, so some moved items will show as newly added: {err:#}"
-            );
-        }
+        let follow_up = engine.start_jellyfin_follow_up();
         let volumes = inventory.storage.volume_of();
         let mover = engine.arr_mover(follow_up.as_ref());
         let progress = mover::run(mover, &plan.entries, &volumes, engine.move_options());

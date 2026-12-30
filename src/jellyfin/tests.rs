@@ -1,10 +1,6 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use serde_json::Value;
-
-use super::moved::{
-    ITEM_UPDATE_OPTIONAL_FIELDS, MAX_RESOLVE_POLL_INTERVAL, resolve_backoff_ceiling,
-};
+use super::moved::{MAX_RESOLVE_POLL_INTERVAL, resolve_backoff_ceiling};
 use super::*;
 use crate::logging::capture;
 use crate::testserver::{Reply, Request, Server};
@@ -22,19 +18,11 @@ fn error<T: std::fmt::Debug>(result: anyhow::Result<T>) -> String {
     format!("{:#}", result.unwrap_err())
 }
 
-fn time(s: &str) -> Time {
-    Time::parse(s).unwrap()
-}
-
-fn moved(title: &str, new_path: &str, dates: &[(&str, &str)]) -> MovedItem {
+fn moved(title: &str, new_path: &str) -> MovedItem {
     MovedItem {
         title: title.into(),
         old_path: String::new(),
         new_path: new_path.into(),
-        added_dates: dates
-            .iter()
-            .map(|(rel, at)| (rel.to_string(), time(at)))
-            .collect(),
     }
 }
 
@@ -163,7 +151,7 @@ fn writes_with_nothing_to_say_are_skipped() {
     c.report_media_updated(["", ""], "Created").unwrap();
     let never_landed = [MovedItem {
         old_path: "/hot/A".into(),
-        ..moved("A", "", &[])
+        ..moved("A", "")
     }];
     c.report_moved(&never_landed).unwrap();
     c.resolve_and_refresh(&never_landed).unwrap();
@@ -264,8 +252,6 @@ fn listing_failures_are_errors() {
         let e = error(c.favorite_paths());
         assert!(e.contains(want), "{e}");
         assert!(c.library_item_ids().is_err());
-        let (snapshot, result) = c.snapshot_added_dates(&["/hot/Movie A"]);
-        assert!(snapshot.is_empty() && result.is_err());
     }
 }
 
@@ -275,7 +261,7 @@ fn listing_failures_are_errors() {
 fn reports_vacated_and_occupied_paths() {
     let item = MovedItem {
         old_path: "/hot/Movie A".into(),
-        ..moved("Movie A", "/cold/Movie A", &[])
+        ..moved("Movie A", "/cold/Movie A")
     };
     let server = Server::fixed(204, "");
     client(&server)
@@ -302,91 +288,8 @@ fn reports_vacated_and_occupied_paths() {
     );
 }
 
-/// A snapshot is keyed by the folder Radarr/Sonarr name, then each file's path
-/// inside it, which is the part a move leaves alone. A series contributes its
-/// episodes rather than itself, since Recently Added dates episodes, and they are
-/// listed as an administrator, whom parental controls don't hide episodes from.
-#[test]
-fn snapshots_movies_and_episodes() {
-    let server = Server::new(|r| match (r.path.as_str(), r.query("ParentId").as_str()) {
-        ("/Users", _) => {
-            Reply::ok(r#"[{"Id": "kid"}, {"Id": "admin", "Policy": {"IsAdministrator": true}}]"#)
-        }
-        ("/Users/admin/Items", "series-1") => Reply::ok(
-            r#"{"Items": [
-                {"Id": "ep-1", "Path": "/hot/Show A/Season 01/S01E01.mkv", "DateCreated": "2020-01-02T03:04:05.0000000Z"},
-                {"Id": "ep-2", "Path": "/hot/Show A/Season 01/S01E02.mkv", "DateCreated": "2020-01-09T03:04:05.1234567"},
-                {"Id": "ep-elsewhere", "Path": "/elsewhere/S00E01.mkv", "DateCreated": "2020-01-02T00:00:00Z"},
-                {"Id": "ep-undated", "Path": "/hot/Show A/Season 01/S01E03.mkv", "DateCreated": ""},
-                {"Id": "ep-missing", "DateCreated": "2020-01-16T00:00:00.0000000Z"}
-            ]}"#,
-        ),
-        (_, "") => Reply::ok(
-            r#"{"Items": [
-                {"Id": "movie-1", "Type": "Movie", "Path": "/hot/Movie A/Movie A.mkv", "DateCreated": "2021-03-14T12:00:00.0000000Z"},
-                {"Id": "undated", "Type": "Movie", "Path": "/hot/Undated/Undated.mkv"},
-                {"Id": "series-1", "Type": "Series", "Path": "/hot/Show A", "DateCreated": "2019-05-01T00:00:00.0000000Z"}
-            ]}"#,
-        ),
-        _ => Reply::status(500, "only the admin should be asked for episodes"),
-    });
-    let (snapshot, result) = client(&server).snapshot_added_dates(&[
-        "/hot/Movie A/",
-        "/hot/Show A",
-        "/hot/Undated",
-        "/hot/Unknown",
-    ]);
-    result.unwrap();
-    assert_eq!(
-        snapshot,
-        HashMap::from([
-            (
-                "/hot/Movie A".to_string(),
-                AddedDates::from([("Movie A.mkv".to_string(), time("2021-03-14T12:00:00Z"))]),
-            ),
-            (
-                "/hot/Show A".to_string(),
-                AddedDates::from([
-                    (
-                        "Season 01/S01E01.mkv".to_string(),
-                        time("2020-01-02T03:04:05Z")
-                    ),
-                    // No zone designator: read as the UTC Jellyfin stores.
-                    (
-                        "Season 01/S01E02.mkv".to_string(),
-                        time("2020-01-09T03:04:05.1234567Z")
-                    ),
-                ]),
-            ),
-        ])
-    );
-}
-
-#[test]
-fn one_bad_series_keeps_the_rest_of_a_snapshot() {
-    let server = one_user(|r| match r.query("ParentId").as_str() {
-        "down" => Reply::status(500, "boom"),
-        "garbled" => Reply::ok(r#"{"Items": {}}"#),
-        "ok" => Reply::ok(
-            r#"{"Items": [{"Id": "ep", "Path": "/hot/A/S01E01.mkv", "DateCreated": "2020-01-02T00:00:00Z"}]}"#,
-        ),
-        _ => Reply::ok(
-            r#"{"Items": [{"Id": "ok", "Type": "Series", "Path": "/hot/A"},
-                          {"Id": "down", "Type": "Series", "Path": "/hot/B"},
-                          {"Id": "garbled", "Type": "Series", "Path": "/hot/C"}]}"#,
-        ),
-    });
-    let (snapshot, result) = client(&server).snapshot_added_dates(&["/hot/A", "/hot/B", "/hot/C"]);
-    let e = error(result);
-    assert!(
-        e.contains("listing episodes of /hot/B") && e.contains("listing episodes of /hot/C"),
-        "{e}"
-    );
-    assert_eq!(snapshot.keys().collect::<Vec<_>>(), ["/hot/A"]);
-}
-
 const MOVED_MOVIE: &str = r#"{"Items": [{"Id": "cold-movie-1", "Type": "Movie",
-    "Path": "/cold/Movie A/Movie A.mkv", "DateCreated": "2026-09-30T02:15:00.0000000Z"}]}"#;
+    "Path": "/cold/Movie A/Movie A.mkv"}]}"#;
 
 /// The ID is re-resolved from the item's NEW path, since Jellyfin hashes paths into
 /// IDs. Resolving reports nothing itself: Jellyfin restarts its timer for a path
@@ -397,7 +300,7 @@ fn resolves_the_new_path_and_refreshes_that_item() {
     let mut c = client(&server);
     // Unset poll settings mean the defaults, not "out of time".
     (c.resolve_poll_interval, c.resolve_timeout) = Default::default();
-    c.resolve_and_refresh(&[moved("Movie A", "/cold/Movie A", &[])])
+    c.resolve_and_refresh(&[moved("Movie A", "/cold/Movie A")])
         .unwrap();
     assert_eq!(writes(&server), ["POST /Items/cold-movie-1/Refresh"]);
 }
@@ -410,8 +313,8 @@ fn every_unresolved_item_is_reported() {
     let mut c = client(&server);
     c.resolve_timeout = Duration::from_millis(200);
     let e = error(c.resolve_and_refresh(&[
-        moved("The Thing", "/cold/The Thing (1982)", &[]),
-        moved("The Thing", "/cold/The Thing (2011)", &[]),
+        moved("The Thing", "/cold/The Thing (1982)"),
+        moved("The Thing", "/cold/The Thing (2011)"),
     ]));
     assert_eq!(
         e,
@@ -438,209 +341,26 @@ fn backoff_never_polls_faster_than_configured() {
     assert_eq!(ceiling(secs(300)), secs(300));
 }
 
-/// The date is written before the full refresh, so that refresh re-derives anything
-/// a scan racing the write could have reverted. And the item goes back exactly as
-/// read, with only the date changed and the optional collections dropped, so it can
-/// neither blank a field Jellyfin always overwrites nor rewrite the cast.
+/// However long the poll interval, the library is looked at once more when time runs
+/// out, even if the look before that ran past the deadline.
 #[test]
-fn puts_back_the_date_added_before_refreshing() {
-    let server = one_user(|r| match r.path.as_str() {
-        "/Users/u1/Items" => Reply::ok(MOVED_MOVIE),
-        _ => Reply::ok(
-            r#"{"Id": "cold-movie-1", "Name": "Movie A", "Overview": "A <film> & more",
-                "LockData": true, "CommunityRating": 7.40, "RunTimeTicks": 12345678901234567890,
-                "DateCreated": "2026-09-30T02:15:00.0000000Z", "People": [{"Name": "Someone"}],
-                "Genres": ["Drama"], "Tags": ["kept"], "ProviderIds": {"Tmdb": "603"},
-                "LockedFields": [], "Studios": [], "Taglines": [], "ProductionLocations": [],
-                "NeverHeardOf": {"kept": 1}}"#,
-        ),
-    });
-    let item = moved(
-        "Movie A",
-        "/cold/Movie A",
-        &[("Movie A.mkv", "2021-03-14T12:00:00Z")],
-    );
-    client(&server).resolve_and_refresh(&[item]).unwrap();
-    assert_eq!(
-        writes(&server),
-        [
-            "POST /Items/cold-movie-1",
-            "POST /Items/cold-movie-1/Refresh"
-        ]
-    );
-    let update = server.requests_to("/Items/cold-movie-1").remove(0);
-    assert_eq!(update.header("content-type"), "application/json");
-    let sent = update.json();
-    assert_eq!(sent["DateCreated"], "2021-03-14T12:00:00.0000000Z");
-    assert_eq!(sent["Overview"], "A <film> & more");
-    assert_eq!(sent["NeverHeardOf"], json!({"kept": 1}));
-    assert_eq!(sent["LockData"], Value::Bool(true));
-    for &field in ITEM_UPDATE_OPTIONAL_FIELDS {
-        assert!(sent.get(field).is_none(), "{field} would be rewritten");
+fn takes_a_last_look_at_the_deadline() {
+    for first_look in [0, 100].map(Duration::from_millis) {
+        let listings = AtomicUsize::new(0);
+        let server = one_user(move |_| {
+            if listings.fetch_add(1, Ordering::SeqCst) > 0 {
+                return Reply::ok(MOVED_MOVIE);
+            }
+            std::thread::sleep(first_look);
+            Reply::ok(r#"{"Items": []}"#)
+        });
+        let mut c = client(&server);
+        c.resolve_poll_interval = Duration::from_secs(3600);
+        c.resolve_timeout = Duration::from_millis(50);
+        c.resolve_and_refresh(&[moved("Movie A", "/cold/Movie A")])
+            .unwrap();
+        assert_eq!(writes(&server), ["POST /Items/cold-movie-1/Refresh"]);
     }
-    // Numbers go back digit for digit.
-    assert!(update.text().contains(r#""CommunityRating":7.40"#));
-    assert!(
-        update
-            .text()
-            .contains(r#""RunTimeTicks":12345678901234567890"#)
-    );
-}
-
-/// A move within one filesystem keeps a file's creation time, and a date older than
-/// the snapshot was set by something else. Neither is written.
-#[test]
-fn leaves_dates_the_move_did_not_change() {
-    let server = one_user(|_| {
-        Reply::ok(
-            r#"{"Items": [
-                {"Id": "same", "Type": "Movie", "Path": "/cold/Same/Same.mkv", "DateCreated": "2021-03-14T12:00:00.5000000Z"},
-                {"Id": "older", "Type": "Movie", "Path": "/cold/Older/Older.mkv", "DateCreated": "2019-01-01T00:00:00.0000000Z"}
-            ]}"#,
-        )
-    });
-    client(&server)
-        .resolve_and_refresh(&[
-            moved(
-                "Same",
-                "/cold/Same",
-                &[("Same.mkv", "2021-03-14T12:00:00Z")],
-            ),
-            moved(
-                "Older",
-                "/cold/Older",
-                &[("Older.mkv", "2021-03-14T12:00:00Z")],
-            ),
-        ])
-        .unwrap();
-    let mut refreshed = writes(&server);
-    refreshed.sort();
-    assert_eq!(
-        refreshed,
-        ["POST /Items/older/Refresh", "POST /Items/same/Refresh"]
-    );
-}
-
-/// A date that can't be put back isn't fatal - the item still gets its artwork
-/// refresh. And the update sends the whole item back, so one that couldn't be read
-/// whole isn't sent.
-#[test]
-fn a_failed_date_write_does_not_block_the_refresh() {
-    let server = one_user(|r| match r.path.as_str() {
-        "/Users/u1/Items" => Reply::ok(MOVED_MOVIE),
-        _ => Reply::ok(r#"["not an item"]"#),
-    });
-    let item = moved(
-        "Movie A",
-        "/cold/Movie A",
-        &[("Movie A.mkv", "2021-03-14T12:00:00Z")],
-    );
-    client(&server).resolve_and_refresh(&[item]).unwrap();
-    assert_eq!(writes(&server), ["POST /Items/cold-movie-1/Refresh"]);
-
-    let e = error(client(&server).set_date_created("movie-1", "u1", Time::now()));
-    assert!(e.starts_with("reading item movie-1: "), "{e}");
-}
-
-const MOVED_EPISODES: [&str; 2] = [
-    r#"{"Id": "ep-1", "Path": "/cold/Show A/S01E01.mkv", "DateCreated": "2026-09-30T02:15:00.0000000Z"}"#,
-    r#"{"Id": "ep-2", "Path": "/cold/Show A/S01E02.mkv", "DateCreated": "2026-09-30T02:15:00.0000000Z"}"#,
-];
-
-/// A series moved to /cold/Show A; `episodes` answers each listing of its episodes,
-/// counted from 1.
-fn series_server(episodes: impl Fn(usize) -> Reply + Send + Sync + 'static) -> Server {
-    let listings = AtomicUsize::new(0);
-    one_user(
-        move |r| match (r.path.as_str(), r.query("ParentId").as_str()) {
-            ("/Users/u1/Items", "") => Reply::ok(
-                r#"{"Items": [{"Id": "show", "Type": "Series", "Path": "/cold/Show A", "DateCreated": "2026-09-30T02:15:00Z"}]}"#,
-            ),
-            ("/Users/u1/Items", _) => episodes(listings.fetch_add(1, Ordering::SeqCst) + 1),
-            _ => Reply::ok(r#"{"Name": "Episode"}"#),
-        },
-    )
-}
-
-fn episodes(items: &[&str]) -> Reply {
-    Reply::ok(format!(r#"{{"Items": [{}]}}"#, items.join(",")))
-}
-
-fn show_a() -> MovedItem {
-    moved(
-        "Show A",
-        "/cold/Show A",
-        &[
-            ("S01E01.mkv", "2020-01-02T00:00:00Z"),
-            ("S01E02.mkv", "2020-01-09T00:00:00Z"),
-        ],
-    )
-}
-
-/// Jellyfin lists a new series as soon as its scan creates it, and only reaches the
-/// episodes later in the same scan. The series itself is never updated, which would
-/// rewrite the rating of every episode under it.
-#[test]
-fn waits_for_every_episode_before_putting_dates_back() {
-    let server =
-        series_server(|listing| episodes(&MOVED_EPISODES[..if listing < 3 { 1 } else { 2 }]));
-    client(&server).resolve_and_refresh(&[show_a()]).unwrap();
-    assert_eq!(
-        writes(&server),
-        [
-            "POST /Items/ep-1",
-            "POST /Items/ep-2",
-            "POST /Items/show/Refresh"
-        ]
-    );
-}
-
-/// An episode that never reappears must cost neither the rest of the series its
-/// dates nor the series its artwork refresh.
-#[test]
-fn puts_back_what_arrived_by_the_deadline() {
-    let server = series_server(|_| episodes(&MOVED_EPISODES[..1]));
-    let mut c = client(&server);
-    c.resolve_timeout = Duration::from_millis(200);
-    c.resolve_and_refresh(&[show_a()]).unwrap();
-    assert_eq!(
-        writes(&server),
-        ["POST /Items/ep-1", "POST /Items/show/Refresh"]
-    );
-}
-
-/// An episode listing slow enough to carry its round past the deadline doesn't make
-/// that round the last: another follows, and puts back what arrived.
-#[test]
-fn a_round_that_overruns_the_deadline_is_not_the_last() {
-    let server = series_server(|listing| {
-        if listing == 1 {
-            std::thread::sleep(Duration::from_millis(100));
-        }
-        episodes(&MOVED_EPISODES[..1])
-    });
-    let mut c = client(&server);
-    c.resolve_poll_interval = Duration::from_secs(3600);
-    c.resolve_timeout = Duration::from_millis(50);
-    c.resolve_and_refresh(&[show_a()]).unwrap();
-    assert_eq!(
-        writes(&server),
-        ["POST /Items/ep-1", "POST /Items/show/Refresh"]
-    );
-}
-
-/// A listing that fails may have caught Jellyfin mid-scan, so it's tried again while
-/// there's time; at the deadline the artwork is still refreshed.
-#[test]
-fn unlistable_episodes_still_get_the_series_refreshed() {
-    let server = series_server(|_| Reply::status(500, "scan in progress"));
-    let mut c = client(&server);
-    c.resolve_poll_interval = Duration::from_secs(3600);
-    c.resolve_timeout = Duration::from_millis(300);
-    c.resolve_and_refresh(&[show_a()]).unwrap();
-    assert_eq!(writes(&server), ["POST /Items/show/Refresh"]);
-    // One look before the deadline and one at it, each after a library listing.
-    assert_eq!(server.requests_to("/Users/u1/Items").len(), 4);
 }
 
 /// A failed library listing is one bad look, and an item that resolves but 404s on
@@ -659,7 +379,7 @@ fn recovers_from_stale_lookups() {
         _ => Reply::status(204, ""),
     });
     client(&server)
-        .resolve_and_refresh(&[moved("Movie A", "/cold/Movie A", &[])])
+        .resolve_and_refresh(&[moved("Movie A", "/cold/Movie A")])
         .unwrap();
     assert_eq!(
         writes(&server),
@@ -674,28 +394,9 @@ fn a_rejected_refresh_is_reported() {
         "/Users/u1/Items" => Reply::ok(MOVED_MOVIE),
         _ => Reply::status(500, "refresh queue full"),
     });
-    let e = error(client(&server).resolve_and_refresh(&[moved("Movie A", "/cold/Movie A", &[])]));
+    let e = error(client(&server).resolve_and_refresh(&[moved("Movie A", "/cold/Movie A")]));
     assert!(
         e.starts_with("could not refresh 1 item(s) in Jellyfin: Movie A: POST /Items/"),
         "{e}"
     );
-}
-
-#[test]
-fn reads_dates_with_and_without_a_zone() {
-    let date = |raw: &str| serde_json::from_str::<Date>(raw).map(|d| d.0);
-    assert_eq!(
-        date(r#""2021-03-14T12:00:00.0000000Z""#).unwrap(),
-        time("2021-03-14T12:00:00Z")
-    );
-    assert_eq!(
-        date(r#""2021-03-14T14:00:00+02:00""#).unwrap(),
-        time("2021-03-14T12:00:00Z")
-    );
-    assert_eq!(
-        date(r#""2021-03-14T12:00:00.1234567""#).unwrap(),
-        time("2021-03-14T12:00:00.1234567Z")
-    );
-    assert!(date(r#""last Tuesday""#).is_err());
-    assert!(date("1615723200").is_err());
 }

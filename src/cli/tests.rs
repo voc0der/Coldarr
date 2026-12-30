@@ -496,8 +496,7 @@ fn jellyfin_trouble_is_only_a_warning() {
     setup.connect("jellyfin", &jellyfin.url);
 
     let ran = setup.run(&["apply", "--yes"]);
-    let dates = "warning: reading Jellyfin's date added for the planned items: ";
-    contains_all(&ran.err, &[dates, "warning: jellyfin update: "]);
+    contains_all(&ran.err, &["warning: jellyfin update: "]);
     contains_all(&ran.ok(), &["Moved 1 item(s)."]);
     assert_eq!(radarr.lock().unwrap().moves, [setup.cold.as_str()]);
 }

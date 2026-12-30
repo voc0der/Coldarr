@@ -1,6 +1,6 @@
 [package]
 name = "coldarr"
-version = "0.40.1"
+version = "0.40.2"
 edition = "2024"
 rust-version = "1.95"
 description = "Storage-tiering balancer for Radarr/Sonarr libraries"
@@ -28,7 +28,7 @@ rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", 
 rustls-native-certs = "0.8"
 serde = { version = "1", features = ["derive"] }
 serde-saphyr = "3"
-serde_json = { version = "1", features = ["raw_value"] }
+serde_json = "1"
 signal-hook = "0.4"
 socket2 = "0.6"
 subtle = "2"

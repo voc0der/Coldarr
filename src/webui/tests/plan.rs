@@ -334,9 +334,6 @@ fn jellyfin_trouble_never_blocks_the_moves() {
     assert_eq!(radarr.moves().len(), 1);
     assert_eq!(*jellyfin.events.lock().unwrap(), ["full scan"]);
     assert!(capture::contains(
-        "reading Jellyfin's date added for the planned items failed"
-    ));
-    assert!(capture::contains(
         "webui: jellyfin update after apply failed: "
     ));
 }
