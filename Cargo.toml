@@ -1,6 +1,6 @@
 [package]
 name = "coldarr"
-version = "0.40.1"
+version = "0.40.2"
 edition = "2024"
 rust-version = "1.95"
 description = "Storage-tiering balancer for Radarr/Sonarr libraries"
