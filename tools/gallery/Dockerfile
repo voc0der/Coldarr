@@ -11,7 +11,7 @@
 #   docker run --rm --device /dev/fuse --cap-add SYS_ADMIN \
 #     --security-opt apparmor=unconfined -p 127.0.0.1:18478:8478 coldarr-gallery
 
-FROM rust:1.100-alpine AS coldarr
+FROM rust:1.101-alpine AS coldarr
 RUN apk add --no-cache cmake gcc make musl-dev
 WORKDIR /src
 # The dependencies alone, so that a change to Coldarr doesn't build them again.
@@ -25,7 +25,7 @@ ARG VERSION=dev
 RUN touch src/lib.rs src/main.rs \
   && COLDARR_VERSION="${VERSION}" cargo build --release --locked --bin coldarr
 
-FROM rust:1.100-alpine AS gallery
+FROM rust:1.101-alpine AS gallery
 RUN apk add --no-cache musl-dev
 WORKDIR /src
 # Its dependencies alone, for the same reason.
