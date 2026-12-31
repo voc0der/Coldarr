@@ -4,7 +4,7 @@
 # which is far quicker than compiling under emulation.
 FROM --platform=$BUILDPLATFORM tonistiigi/xx:1.10.0 AS xx
 
-FROM --platform=$BUILDPLATFORM rust:1.100-alpine AS builder
+FROM --platform=$BUILDPLATFORM rust:1.101-alpine AS builder
 COPY --from=xx / /
 # clang and lld build and link the C parts of aws-lc for any architecture.
 RUN apk add --no-cache clang lld cmake make
