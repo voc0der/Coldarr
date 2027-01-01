@@ -74,9 +74,16 @@ def installed_bundle(state):
 
 
 def download(url, destination):
-    run(["curl", "--disable", "--fail", "--location", "--silent", "--show-error", "--retry", "3",
-         "--proto", "=https", "--proto-redir", "=https", "--tlsv1.2",
-         "--output", str(destination), url], cwd=destination.parent)
+    command = ["curl", "--disable", "--fail", "--location", "--silent", "--show-error", "--retry", "3",
+               "--proto", "=https", "--proto-redir", "=https", "--tlsv1.2",
+               "--output", str(destination), url]
+    options = {}
+    token = os.environ.get("GH_TOKEN")
+    if token and url == LATEST_RELEASE_URL:
+        # On stdin, since a command that fails is printed.
+        command += ["--header", "@-"]
+        options["input"] = f"Authorization: Bearer {token}\n".encode()
+    run(command, cwd=destination.parent, **options)
 
 
 def latest_bundle(temp):

@@ -117,6 +117,18 @@ class HarnessTests(unittest.TestCase):
         self.assertEqual(scan.installed_bundle(state), previous)
         self.assertEqual(list(state.glob("install-*")), [])
 
+    def test_only_the_release_lookup_gets_the_token_and_never_on_the_command_line(self):
+        bundle = self.metadata()["url"]
+        for token, url, sent in [("test-token", scan.LATEST_RELEASE_URL, b"Authorization: Bearer test-token\n"),
+                                 ("test-token", bundle, None), ("", scan.LATEST_RELEASE_URL, None)]:
+            with self.subTest(token=token, url=url), patch.dict(os.environ, {"GH_TOKEN": token}), patch.object(scan, "run") as run:
+                scan.download(url, self.base / "file")
+            command = run.call_args.args[0]
+            self.assertIn(url, command)
+            self.assertNotIn("test-token", " ".join(command))
+            self.assertEqual("@-" in command, sent is not None)
+            self.assertEqual(run.call_args.kwargs.get("input"), sent)
+
     def test_latest_release_requires_stable_official_asset_and_checksum(self):
         metadata = self.metadata()
         release = self.release(metadata)

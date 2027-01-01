@@ -53,7 +53,11 @@ jobs:
           cargo fetch --locked
           cargo fetch --locked --manifest-path tools/gallery/Cargo.toml
 
+      # The token is for looking up the latest release: without one, GitHub's API
+      # limits requests by address, and hosted runners share theirs.
       - name: Install the latest CodeQL bundle
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: python3 dev/codeql/scan.py install
 
       # Unsuppressed findings fail, as do setup, extraction and analysis errors.

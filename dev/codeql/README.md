@@ -37,7 +37,9 @@ python3 dev/codeql/scan.py scan
 The installer is the only harness command that accesses the network. Each run
 checks GitHub's latest stable CodeQL bundle release and installs its Linux bundle,
 including precompiled queries. It verifies the asset's SHA-256 from the official
-release metadata before extraction and sends no repository data. An already
+release metadata before extraction and sends no repository data. If GitHub's API
+turns the check down for too many requests, set `GH_TOKEN` to a GitHub token, as the
+workflow does; only that request carries it. An already
 installed latest bundle is reused after its installation receipt is checked.
 `cargo fetch` is a separate dependency setup step; skip it if Cargo has already
 downloaded every crate in `Cargo.lock`. It contacts crates.io for them.
