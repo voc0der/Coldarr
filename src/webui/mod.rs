@@ -152,10 +152,11 @@ impl Server {
         Engine::new(self.config(), &self.connections)
     }
 
-    /// Whether qBittorrent is connected - what every download-tiering page, setting and
-    /// task waits on before it appears, so a library-only setup never sees any of them.
+    /// Whether the download client is connected - what every download-tiering page, setting
+    /// and task waits on before it appears, so a library-only setup never sees any of them.
     fn downloads_enabled(&self) -> bool {
-        self.connections.effective(secrets::LOGIN_APP).1 != secrets::Source::None
+        let client = self.config().torrents.client;
+        self.connections.effective(client.app()).1 != secrets::Source::None
     }
 
     fn nav(&self) -> Nav {
@@ -164,6 +165,7 @@ impl Server {
         Nav {
             library: !downloads || self.config().tiers.iter().any(library),
             downloads,
+            client: self.config().torrents.client.title(),
         }
     }
 }
@@ -173,10 +175,12 @@ impl Server {
 #[derive(Clone, Copy, Default)]
 struct Nav {
     /// Shows the library pages, Plan and History. Only a downloads-only install - with
-    /// qBittorrent connected and no library tier - goes without. Radarr or Sonarr being
+    /// the download client connected and no library tier - goes without. Radarr or Sonarr being
     /// connected doesn't count: download tiering asks them about imports too.
     library: bool,
     downloads: bool,
+    /// The download client's name.
+    client: &'static str,
 }
 
 /// What a submitted form did, for the page it came from to say.
@@ -274,6 +278,9 @@ static ROUTES: LazyLock<Vec<Route>> = LazyLock::new(|| {
         get("/history/verify/status/partial", |s, _| s.verify_status()),
         get("/settings", |_, _| Response::found("/settings/connections")),
         get("/settings/connections", |s, _| s.connections_page(None)),
+        post("/settings/connections/download-client", |s, r| {
+            s.choose_client(r)
+        }),
         post("/settings/connections/{}", |s, r| s.save_connection(r)),
         post("/settings/connections/{}/test", |s, r| s.test_connection(r)),
         post("/settings/connections/{}/external-url", |s, r| {

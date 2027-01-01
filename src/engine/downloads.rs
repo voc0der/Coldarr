@@ -10,20 +10,20 @@ use super::reservations::Reservations;
 use super::{Engine, Storage};
 use crate::config::RemovalMode;
 use crate::diskusage::percent_used;
+use crate::downloader::{Downloader, Torrent};
 use crate::importcache::ImportKey;
 use crate::logf;
 use crate::model::{Tier, TierDomain, tiers_in};
 use crate::mover;
 use crate::parallel;
 use crate::paths;
-use crate::qbit::{self, Torrent};
 use crate::time::Time;
 use crate::torrents::{
     self, Disk, Download, Files as _, ImportResult, Plan, PlanInput, RemovalPlan, Remover, State,
     TorrentMover,
 };
 
-/// A snapshot of qBittorrent's downloads, classified (see [`torrents`]), alongside the
+/// A snapshot of the download client's downloads, classified (see [`torrents`]), alongside the
 /// state of every tier path.
 #[derive(Clone, Debug)]
 pub struct DownloadsInventory {
@@ -33,9 +33,9 @@ pub struct DownloadsInventory {
     /// disk with a library path is planned as the one capacity pool it is.
     pub storage: Storage,
     pub downloads: Vec<Download>,
-    /// Marks downloads tier paths where qBittorrent lists finished downloads but Coldarr
+    /// Marks downloads tier paths where the client lists finished downloads but Coldarr
     /// can't see any of them - most likely mounted somewhere else in Coldarr than in
-    /// qBittorrent. Nothing moves to or from such a path.
+    /// the client. Nothing moves to or from such a path.
     pub unseen: HashSet<String>,
     /// What downloads still in progress will write to each path's disk.
     pub(super) reserved: Reservations,
@@ -82,18 +82,18 @@ impl DownloadsInventory {
     }
 
     /// Checks, for each usable downloads tier path, whether Coldarr can see the finished
-    /// downloads qBittorrent says are there. Coldarr and qBittorrent are meant to see the
+    /// downloads `client` says are there. Coldarr and the client are meant to see the
     /// same paths; if a path was mounted from a different drive in one of them,
-    /// everything qBittorrent lists on it is invisible here - and moving into it would put
+    /// everything the client lists on it is invisible here - and moving into it would put
     /// downloads somewhere Coldarr isn't measuring. Only a path where every sampled
     /// download is missing counts, since one missing download is more likely deleted than
     /// mis-mounted.
-    fn find_unseen(&mut self, exists: impl Fn(&str) -> anyhow::Result<bool>) {
+    fn find_unseen(&mut self, client: &str, exists: impl Fn(&str) -> anyhow::Result<bool>) {
         let mut sampled: BTreeMap<&str, Vec<&Torrent>> = BTreeMap::new();
         for d in &self.downloads {
             if let Some(path) = d.tier_path()
                 && d.torrent.complete()
-                && qbit::seeding(&d.torrent.state)
+                && d.torrent.state.seeding()
             {
                 let sample = sampled.entry(path).or_default();
                 if sample.len() < UNSEEN_SAMPLE {
@@ -108,7 +108,7 @@ impl DownloadsInventory {
             let missing = |t: &Torrent| matches!(exists(&t.content_path), Ok(false));
             if usable && sample.into_iter().all(missing) {
                 self.warnings.push(format!(
-                    "qBittorrent lists finished downloads under {path}, but Coldarr can't see any of them there - is {path} mounted into Coldarr from the same drive, at the same path, as in qBittorrent? Nothing moves to or from it until it is."
+                    "{client} lists finished downloads under {path}, but Coldarr can't see any of them there - is {path} mounted into Coldarr from the same drive, at the same path, as in {client}? Nothing moves to or from it until it is."
                 ));
                 self.unseen.insert(path.to_string());
             }
@@ -118,7 +118,7 @@ impl DownloadsInventory {
 
 /// How many finished downloads per tier path are checked for being visible to Coldarr -
 /// enough to tell a mismatched mount from a download whose files were deleted behind
-/// qBittorrent's back.
+/// the client's back.
 const UNSEEN_SAMPLE: usize = 5;
 
 /// Bounds how many import checks run at once, so a first run with a backlog of settled
@@ -126,14 +126,17 @@ const UNSEEN_SAMPLE: usize = 5;
 const IMPORT_CHECK_CONCURRENCY: usize = 4;
 
 impl Engine {
-    /// The qBittorrent connection every downloads operation works through.
-    fn connected_qbit(&self) -> anyhow::Result<&Arc<qbit::Client>> {
-        self.qbit.as_ref().ok_or_else(|| {
-            anyhow!("qBittorrent isn't connected - set it up under Settings > Connections")
+    /// The download client every downloads operation works through.
+    fn connected_downloader(&self) -> anyhow::Result<&Arc<dyn Downloader>> {
+        self.downloader().ok_or_else(|| {
+            anyhow!(
+                "{} isn't connected - set it up under Settings > Connections",
+                self.config.torrents.client.title()
+            )
         })
     }
 
-    /// Checks every tier path, lists qBittorrent's downloads, joins them against every
+    /// Checks every tier path, lists the download client's downloads, joins them against every
     /// *arr app's queue, and classifies them. It performs no writes, besides remembering
     /// confirmed imports.
     ///
@@ -146,14 +149,14 @@ impl Engine {
         now: Time,
         live_import_checks: bool,
     ) -> anyhow::Result<DownloadsInventory> {
-        let qbit = self.connected_qbit()?;
+        let client = self.connected_downloader()?;
         let storage = Storage::check(&self.config.tiers);
         let (list, queued) = thread::scope(|s| {
-            let list = s.spawn(|| qbit.torrents());
+            let list = s.spawn(|| client.torrents());
             let queued = self.arr_queues();
             (join(list), queued)
         });
-        let list = list.context("listing qBittorrent's downloads")?;
+        let list = list.with_context(|| format!("listing {}'s downloads", client.name()))?;
         // Fatal, not a warning: without the queues there's no telling which downloads are
         // mid-import, and moving one of those breaks the import.
         let queued = queued?;
@@ -206,7 +209,7 @@ impl Engine {
             unseen: HashSet::new(),
             warnings: Vec::new(),
         };
-        inventory.find_unseen(exists);
+        inventory.find_unseen(client.name(), exists);
         Ok(inventory)
     }
 
@@ -235,7 +238,7 @@ impl Engine {
 
     /// Answers the import checks: confirmations already on file come from the cache, and -
     /// when `live` - the rest are asked of each app, with any new confirmations remembered.
-    /// Entries for downloads qBittorrent no longer has are pruned along the way.
+    /// Entries for downloads the client no longer has are pruned along the way.
     fn import_results(
         &self,
         needed: Vec<ImportKey>,
@@ -284,21 +287,22 @@ impl Engine {
         }
     }
 
-    /// The counterpart of checking Radarr/Sonarr for moves: whether qBittorrent is still
-    /// moving, hash-checking or allocating any download. Those carry on inside qBittorrent
+    /// The counterpart of checking Radarr/Sonarr for moves: whether the download client is
+    /// still moving, hash-checking or allocating any download. Those carry on inside it
     /// whether or not the Coldarr process that asked for them is still alive, and disk
     /// numbers read meanwhile are unreliable - for library tiers as much as downloads ones,
     /// when they share a disk. An error is returned as an error, never treated as idle.
-    /// Without download tiering, Coldarr never asks qBittorrent to move anything, so it
+    /// Without download tiering, Coldarr never asks the client to move anything, so it
     /// isn't consulted - and its being down can't hold library tiering up.
     pub(super) fn torrent_moves_in_flight(&self) -> anyhow::Result<Option<String>> {
-        let Some(qbit) = self.qbit.as_ref().filter(|_| self.downloads_enabled()) else {
+        let Some(client) = self.downloader().filter(|_| self.downloads_enabled()) else {
             return Ok(None);
         };
-        let list = qbit
+        let name = client.name();
+        let list = client
             .torrents()
-            .context("checking qBittorrent for in-flight moves")?;
-        let busy = list.iter().filter(|t| qbit::in_flight(&t.state));
+            .with_context(|| format!("checking {name} for in-flight moves"))?;
+        let busy = list.iter().filter(|t| t.state.in_flight());
         let mut busy: Vec<&str> = busy.map(|t| t.name.as_str()).collect();
         if busy.is_empty() {
             return Ok(None);
@@ -310,7 +314,7 @@ impl Engine {
             busy.push("...");
         }
         Ok(Some(format!(
-            "qBittorrent is still moving or checking {count} download(s) ({}) - this carries on even across Coldarr restarts. Wait for it to finish before planning or applying anything.",
+            "{name} is still moving or checking {count} download(s) ({}) - this carries on even across Coldarr restarts. Wait for it to finish before planning or applying anything.",
             busy.join(", ")
         )))
     }
@@ -330,6 +334,7 @@ impl Engine {
             leave.extend(removals.flat_map(|r| r.hashes));
         }
         let mut plan = torrents::build_plan(&PlanInput {
+            client: self.config.torrents.client.title(),
             downloads: &inventory.downloads,
             tiers: &self.config.tiers,
             usage: &inventory.reserved.apply(inventory.storage.usable_usage()),
@@ -349,10 +354,10 @@ impl Engine {
         plan
     }
 
-    /// What carries out downloads plans through qBittorrent.
+    /// What carries out downloads plans through the download client.
     pub fn torrent_mover(&self) -> anyhow::Result<TorrentMover> {
         Ok(TorrentMover::new(
-            self.connected_qbit()?.clone(),
+            self.connected_downloader()?.clone(),
             &self.config.torrents.seed_label,
             Arc::new(Disk),
             self.download_log.clone(),
@@ -374,9 +379,11 @@ impl Engine {
     /// first failure.
     pub fn scan_trackers(&self, now: Time) -> (usize, anyhow::Result<()>) {
         let scan = || -> anyhow::Result<_> {
-            let qbit = self.connected_qbit()?;
-            let list = qbit.torrents().context("listing qBittorrent's downloads")?;
-            Ok(self.trackers.refresh(qbit, &list, now))
+            let client = self.connected_downloader()?;
+            let list = client
+                .torrents()
+                .with_context(|| format!("listing {}'s downloads", client.name()))?;
+            Ok(self.trackers.refresh(client.as_ref(), &list, now))
         };
         scan().unwrap_or_else(|err| (0, Err(err)))
     }
@@ -398,10 +405,10 @@ impl Engine {
         ))
     }
 
-    /// What carries out removals through qBittorrent.
+    /// What carries out removals through the download client.
     pub fn remover(&self) -> anyhow::Result<Remover> {
         Ok(Remover {
-            qbit: self.connected_qbit()?.clone(),
+            client: self.connected_downloader()?.clone(),
             trackers: self.trackers.get(),
             seeding: self.config.torrents.seeding.clone(),
             log: self.download_log.clone(),

@@ -3,7 +3,7 @@
 use anyhow::anyhow;
 
 use super::Server;
-use super::downloads::NOT_SET_UP;
+use super::downloads::not_set_up;
 use super::scheduler::Task;
 use super::tasks::{Halt, bold, take};
 use super::web::{Request, Response};
@@ -89,7 +89,7 @@ impl Server {
             return Err(anyhow!("removal isn't set to remove - see Settings > Downloads").into());
         }
         if !engine.downloads_enabled() {
-            return Err(anyhow!(NOT_SET_UP).into());
+            return Err(not_set_up(engine).into());
         }
         if self.applying() {
             let error = anyhow!("an apply is running, and removals wait until it's finished");
@@ -129,8 +129,9 @@ impl Server {
                 None => "with its files".to_string(),
             };
             logf!(
-                "webui: removed {} from qBittorrent ({files}), done seeding after {}",
+                "webui: removed {} from {} ({files}), done seeding after {}",
                 removal.name,
+                engine.config.torrents.client.title(),
                 removal.seeded_days()
             );
             outcome.removed.push(removal);
@@ -193,7 +194,7 @@ impl Server {
             return Ok(());
         }
         if !engine.downloads_enabled() {
-            return Err(Halt::Failed(FAILED, anyhow!(NOT_SET_UP)));
+            return Err(Halt::Failed(FAILED, not_set_up(&engine)));
         }
 
         // Trackers decide what's done. As with the plan's cutoffs, if they're being scanned

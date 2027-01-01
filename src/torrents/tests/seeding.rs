@@ -99,7 +99,7 @@ fn what_is_missing_is_never_met() {
     let got = status(&unreported, &["other.net"]);
     assert_eq!(
         got,
-        Seeding::Unknown("qBittorrent doesn't report how long it has seeded")
+        Seeding::Unknown("the download client doesn't report how long it has seeded")
     );
     assert!(!got.met());
 }

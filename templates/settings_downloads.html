@@ -4,7 +4,7 @@
 {% block content %}
 {% include "partials/settings_subnav.html" %}
 <h1>Downloads</h1>
-<p class="muted">How Coldarr treats qBittorrent's downloads on your downloads tiers. A finished download sits on the download drive for the settle time, then moves to seed storage and gets the seed label. Downloads still in progress are never moved, and neither is anything without a label set to move.</p>
+<p class="muted">How Coldarr treats {{ nav.client }}'s downloads on your downloads tiers. A finished download sits on the download drive for the settle time, then moves to seed storage and gets the seed label. Downloads still in progress are never moved, and neither is anything without a label set to move.</p>
 
 {% include "partials/outcome.html" %}
 
@@ -18,15 +18,17 @@
     </div>
     <div>
       <label for="seed_label">Seed label</label>
-      <input type="text" id="seed_label" name="seed_label" list="qbit-categories" value="{{ config.seed_label }}">
-      <datalist id="qbit-categories">{% for name in categories %}<option value="{{ name }}">{% endfor %}</datalist>
-      <p class="hint">The category a download gets once it has landed on seed storage - only then, so a move that fails never leaves a download labeled as moved. Coldarr creates it in qBittorrent if it's missing.</p>
+      <input type="text" id="seed_label" name="seed_label" list="seed-labels" value="{{ config.seed_label }}">
+      <datalist id="seed-labels">{% for name in seed_labels %}<option value="{{ name }}">{% endfor %}</datalist>
+      <p class="hint">{% match config.client %}{% when DownloadClient::Qbittorrent %}The category a download gets{% when DownloadClient::Deluge %}The label a download gets, in place of the one it has,{% when DownloadClient::Transmission %}The label a download gets, next to any it has,{% endmatch %} once it has landed on seed storage - only then, so a move that fails never leaves a download labeled as moved. Coldarr creates it in {{ nav.client }} if it's missing.</p>
     </div>
+    {% if config.client == DownloadClient::Qbittorrent %}
     <div class="checkbox-row">
       <input type="checkbox" id="allow_disabling_auto_tmm" name="allow_disabling_auto_tmm" {% if config.allow_disabling_auto_tmm %}checked{% endif %}>
       <label for="allow_disabling_auto_tmm" style="font-weight:400">Turn off Automatic Torrent Management for downloads Coldarr moves</label>
     </div>
     <p class="hint" style="margin-top:-0.4rem">qBittorrent keeps a download with Automatic Torrent Management on in its category's folder, so it would undo a move. Left unticked, such downloads stay put and show on the Downloads page.</p>
+    {% endif %}
     <div class="btn-row">
       <button type="submit" class="btn btn-primary">Save</button>
     </div>
@@ -35,19 +37,20 @@
 
 <div class="card">
   <h2 style="margin-top:0">Labels</h2>
-  <p class="hint">What Coldarr does with downloads carrying each of qBittorrent's categories and tags. A download moves only if one of its labels says to, and never if one says to leave it alone. A label with no rule - including one you add in qBittorrent later - is left alone until you give it one. Pick the app that imports a label's downloads, and Coldarr waits until that app has imported each download before moving it.</p>
+  {% let kinds = self.kinds() %}
+  <p class="hint">What Coldarr does with downloads carrying each of {{ nav.client }}'s {{ kinds }}. A download moves only if one of its labels says to, and never if one says to leave it alone. A label with no rule - including one you add in {{ nav.client }} later - is left alone until you give it one. Pick the app that imports a label's downloads, and Coldarr waits until that app has imported each download before moving it.</p>
   {% if let Some(error) = labels_error %}<div class="alert alert-warn">{{ error }}</div>{% endif %}
   {% if !labels.is_empty() %}
   <form method="post" action="/settings/downloads/labels">
     <div class="overflow-table">
     <table>
-    <thead><tr><th>Label</th><th>In qBittorrent</th><th>Coldarr</th><th>Imported by</th></tr></thead>
+    <thead><tr><th>Label</th><th>In {{ nav.client }}</th><th>Coldarr</th><th>Imported by</th></tr></thead>
     <tbody>
     {% for label in labels %}
     {% let index = loop.index0 %}
     <tr>
       <td class="mono">{{ label.name }}<input type="hidden" name="label_{{ index }}" value="{{ label.name }}"></td>
-      <td>{% if label.used_as.is_empty() %}<span class="badge badge-warn">{{ icon::alert_triangle() }} not in qBittorrent now</span>{% else %}{{ label.used_as }}{% endif %}{% if label.is_seed_label %} <span class="badge badge-muted">seed label</span>{% endif %}</td>
+      <td>{% if label.used_as.is_empty() %}<span class="badge badge-warn">{{ icon::alert_triangle() }} not in {{ nav.client }} now</span>{% else %}{{ label.used_as }}{% endif %}{% if label.is_seed_label %} <span class="badge badge-muted">seed label</span>{% endif %}</td>
       {% let action = label.rule.action.as_str() %}
       {% if label.is_seed_label %}
       <td class="muted" colspan="2">Managed - it's the seed label, which Coldarr gives downloads once they've landed on seed storage{% if !action.is_empty() %}<input type="hidden" name="action_{{ index }}" value="{{ action }}">{% endif %}</td>
@@ -87,7 +90,7 @@
   <div class="empty-state">
     {{ icon::download() }}
     <div class="title">No labels yet</div>
-    <p class="muted">Once qBittorrent has categories or tags, they're listed here to set up.</p>
+    <p class="muted">Once {{ nav.client }} has {{ kinds }}, they're listed here to set up.</p>
   </div>
   {% endif %}
 </div>
@@ -104,7 +107,7 @@
     <div>
       <label for="grace_days">Grace margin (days)</label>
       <input type="number" id="grace_days" name="grace_days" min="0" step="1" value="{{ config.seeding.grace() }}">
-      <p class="hint">Added to every requirement. Coldarr can't see a tracker's own count of seeding time - it uses the smaller of qBittorrent's seeding time and the time since the download finished - so a margin keeps it on the safe side.</p>
+      <p class="hint">Added to every requirement. Coldarr can't see a tracker's own count of seeding time - it uses the smaller of {{ nav.client }}'s seeding time and the time since the download finished - so a margin keeps it on the safe side.</p>
     </div>
     <div class="btn-row">
       <button type="submit" class="btn btn-primary">Save</button>
@@ -162,14 +165,14 @@
 
 <div class="card">
   <h2 style="margin-top:0">Removing finished seeds</h2>
-  <p class="hint">Once a download is done seeding - see Seeding rules - Coldarr can remove it from qBittorrent, from either drive. It never removes a download with no seeding rule met, one Radarr/Sonarr/Lidarr hasn't confirmed importing, one sharing a folder with your library, or one still in use, and never deletes files another download still seeds - that one just leaves qBittorrent. Removals run from the Downloads page or the "Remove Finished Seeds" task.</p>
+  <p class="hint">Once a download is done seeding - see Seeding rules - Coldarr can remove it from {{ nav.client }}, from either drive. It never removes a download with no seeding rule met, one Radarr/Sonarr/Lidarr hasn't confirmed importing, one sharing a folder with your library, or one still in use, and never deletes files another download still seeds - that one just leaves {{ nav.client }}. Removals run from the Downloads page or the "Remove Finished Seeds" task.</p>
   <form class="stacked" method="post" action="/settings/downloads/removal">
     <fieldset class="tier-access">
       <legend>Mode</legend>
       <label class="radio-row"><input type="radio" name="mode" value="off" {% if config.removal.effective_mode() == RemovalMode::Off %}checked{% endif %}> Off - never remove anything</label>
       <label class="radio-row"><input type="radio" name="mode" value="report" {% if config.removal.effective_mode() == RemovalMode::Report %}checked{% endif %}> Report only - list what would be removed, and notify, but remove nothing</label>
       <label class="radio-row"><input type="radio" name="mode" value="remove" {% if config.removal.effective_mode() == RemovalMode::Remove %}checked{% endif %}> Remove - delete finished downloads and their files</label>
-      <div class="alert alert-warn">Remove deletes downloads from qBittorrent along with their files, which can't be undone. Try Report only first and check the list on the Downloads page. A download on the download drive that's done seeding is then removed instead of being moved to seed storage.</div>
+      <div class="alert alert-warn">Remove deletes downloads from {{ nav.client }} along with their files, which can't be undone. Try Report only first and check the list on the Downloads page. A download on the download drive that's done seeding is then removed instead of being moved to seed storage.</div>
     </fieldset>
     <div>
       <label for="max_per_run">Most to remove per run</label>

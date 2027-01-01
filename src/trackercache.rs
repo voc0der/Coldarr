@@ -1,4 +1,4 @@
-//! Remembers which trackers each qBittorrent download announces to - what its
+//! Remembers which trackers each download announces to - what its
 //! seeding requirement depends on (see [`crate::torrents`]). qBittorrent only
 //! answers that one download per request, so for a few thousand downloads it's a
 //! few thousand requests: exactly the kind of call [`crate::cutoffcache`] warns
@@ -16,8 +16,8 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 
 use crate::config::null_default;
+use crate::downloader::{Downloader, Torrent, is_not_found};
 use crate::parallel;
-use crate::qbit::{self, Torrent};
 use crate::store::FileStore;
 use crate::time::{Time, days};
 
@@ -26,7 +26,7 @@ use crate::time::{Time, days};
 /// download it has.
 const REFRESH_AFTER_DAYS: i64 = 30;
 
-/// Bounds how many tracker lookups run at once against qBittorrent.
+/// Bounds how many tracker lookups run at once against the download client.
 const LOOKUP_CONCURRENCY: usize = 4;
 
 /// One download's trackers.
@@ -74,7 +74,7 @@ impl Store {
     }
 
     /// Looks up the trackers of every download in `list` that isn't cached yet, or
-    /// was cached too long ago, and forgets downloads qBittorrent no longer has.
+    /// was cached too long ago, and forgets downloads the client no longer has.
     /// Hosts found are added to `seen`.
     ///
     /// It saves what it resolved even when some lookups fail - a scan of thousands
@@ -83,7 +83,7 @@ impl Store {
     /// list and its lookup is skipped.
     pub fn refresh(
         &self,
-        qbit: &qbit::Client,
+        client: &dyn Downloader,
         list: &[Torrent],
         now: Time,
     ) -> (usize, anyhow::Result<()>) {
@@ -98,7 +98,7 @@ impl Store {
                     .is_none_or(|e| now.since(e.checked_at) > days(REFRESH_AFTER_DAYS))
             })
             .collect();
-        let results = parallel::map(&todo, LOOKUP_CONCURRENCY, |hash| qbit.tracker_hosts(hash));
+        let results = parallel::map(&todo, LOOKUP_CONCURRENCY, |hash| client.tracker_hosts(hash));
 
         let mut looked = 0;
         let mut failure = Ok(());
@@ -113,7 +113,7 @@ impl Store {
                         snapshot.downloads.insert(hash.to_string(), entry);
                         looked += 1;
                     }
-                    Err(e) if qbit::is_not_found(&e) => {}
+                    Err(e) if is_not_found(&e) => {}
                     Err(e) if failure.is_ok() => {
                         failure =
                             Err(e.context(format!("looking up the trackers of download {hash}")));
@@ -148,6 +148,7 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::qbit;
     use crate::testserver::{Reply, Server};
 
     /// Each download's trackers, among a pseudo-tracker and passkeys.

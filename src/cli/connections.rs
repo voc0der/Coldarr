@@ -1,10 +1,10 @@
-use anyhow::{Context as _, bail};
+use anyhow::{Context as _, bail, ensure};
 use clap::Subcommand;
 use clap::builder::{NonEmptyStringValueParser, PossibleValuesParser};
 
 use super::Session;
 use crate::conncheck;
-use crate::secrets::{LOGIN_APP, Source};
+use crate::secrets::{Source, takes_api_key, takes_password, takes_username};
 
 #[derive(Debug, Subcommand)]
 pub(super) enum Command {
@@ -17,7 +17,8 @@ pub(super) enum Command {
         /// Base URL, e.g. http://radarr:7878
         #[arg(long, value_parser = NonEmptyStringValueParser::new())]
         url: String,
-        /// API key (optional for qbittorrent, which needs 5.2+ for keys)
+        /// API key (optional for qbittorrent, which needs 5.2+ for keys; not for deluge or
+        /// transmission)
         #[arg(
             long,
             value_name = "KEY",
@@ -25,7 +26,8 @@ pub(super) enum Command {
             hide_default_value = true
         )]
         api_key: String,
-        /// WebUI username (qbittorrent only - leave out if its WebUI skips authentication)
+        /// Username (qbittorrent and transmission only - leave out if it doesn't ask for a
+        /// login)
         #[arg(
             long,
             value_name = "NAME",
@@ -33,7 +35,7 @@ pub(super) enum Command {
             hide_default_value = true
         )]
         username: String,
-        /// WebUI password (qbittorrent only)
+        /// Password (qbittorrent, transmission and deluge only)
         #[arg(long, default_value = "", hide_default_value = true)]
         password: String,
         /// Store but mark disabled (jellyfin only - every other app is enabled whenever
@@ -64,16 +66,18 @@ impl Session<'_> {
                         self.print(format_args!("{app:<12} not configured\n"));
                         continue;
                     }
-                    let login = if app == LOGIN_APP {
-                        format!(", login: {}", or_none(&conn.username))
-                    } else {
-                        String::new()
-                    };
+                    let mut signs_in = String::new();
+                    if takes_api_key(app) {
+                        signs_in += &format!(", key: {}", mask(&conn.api_key));
+                    }
+                    if takes_username(app) {
+                        signs_in += &format!(", login: {}", or_none(&conn.username));
+                    } else if takes_password(app) {
+                        signs_in += &format!(", password: {}", mask(&conn.password));
+                    }
                     self.print(format_args!(
-                        "{app:<12} {} (source: {source}, enabled: {}, key: {}{login})\n",
-                        conn.url,
-                        conn.enabled,
-                        mask(&conn.api_key),
+                        "{app:<12} {} (source: {source}, enabled: {}{signs_in})\n",
+                        conn.url, conn.enabled,
                     ));
                 }
             }
@@ -85,18 +89,23 @@ impl Session<'_> {
                 password,
                 disabled,
             } => {
-                // qBittorrent can be reachable with a URL alone (its WebUI can skip
-                // authentication), and signs in with a login rather than needing an API
-                // key; every other app needs its key.
-                if app == LOGIN_APP {
-                    if !password.is_empty() && username.is_empty() {
-                        bail!("--password needs --username");
-                    }
-                } else if api_key.is_empty() {
-                    bail!("--api-key is required for {app}");
-                } else if !username.is_empty() || !password.is_empty() {
-                    bail!("--username and --password are only for {LOGIN_APP}");
+                // A download client can be reachable with a URL alone, if it's set to let
+                // Coldarr in without signing in; every other app needs its key.
+                ensure!(
+                    takes_password(&app) || !api_key.is_empty(),
+                    "--api-key is required for {app}"
+                );
+                for (option, value, taken) in [
+                    ("--api-key", &api_key, takes_api_key(&app)),
+                    ("--username", &username, takes_username(&app)),
+                    ("--password", &password, takes_password(&app)),
+                ] {
+                    ensure!(taken || value.is_empty(), "{app} has no use for {option}");
                 }
+                ensure!(
+                    password.is_empty() || !username.is_empty() || !takes_username(&app),
+                    "--password needs --username"
+                );
 
                 let store = self.connection_store()?;
                 // Saved over what's already stored rather than replacing it, so the

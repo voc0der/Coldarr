@@ -1,6 +1,6 @@
-//! Stores connection info for Radarr, Sonarr, Lidarr, Jellyfin and qBittorrent (a
-//! URL plus an API key, or qBittorrent's login) encrypted at rest, separate from
-//! the human-edited coldarr.yaml. It also resolves the env-var override layer: a
+//! Stores connection info for Radarr, Sonarr, Lidarr, Jellyfin and the download clients (a
+//! URL plus an API key or a login) encrypted at rest, separate from the human-edited
+//! coldarr.yaml. It also resolves the env-var override layer: a
 //! container env var like RADARR_URL/RADARR_API_KEY always wins over whatever is
 //! stored, so a deployment can be configured entirely via Docker env vars,
 //! entirely via the web GUI, or a mix of both per app.
@@ -58,9 +58,9 @@ pub struct Connection {
     pub url: String,
     #[serde(deserialize_with = "null_default")]
     pub api_key: String,
-    /// qBittorrent's WebUI login, with `password`. Its API key (qBittorrent 5.2+)
-    /// goes in `api_key` like any other app's; all three are optional there, since
-    /// its WebUI can skip authentication for trusted addresses.
+    /// A download client's login, with `password` - Deluge has only the password. qBittorrent
+    /// can have an API key (5.2+) instead, in `api_key` like any other app's. All of them are
+    /// optional, since each client can be set to let Coldarr in without.
     #[serde(
         deserialize_with = "null_default",
         skip_serializing_if = "String::is_empty"
@@ -93,15 +93,28 @@ impl fmt::Debug for Connection {
     }
 }
 
-/// The one app that signs in with a username and password, and can be reachable
-/// with no credentials at all.
-pub const LOGIN_APP: &str = "qbittorrent";
+/// Whether `app` is signed in to with a username and password. A download client can also be
+/// reachable with no credentials at all.
+pub fn takes_username(app: &str) -> bool {
+    matches!(app, "qbittorrent" | "transmission")
+}
+
+/// Whether `app` is signed in to with a password, be it with a username or, like Deluge,
+/// without.
+pub fn takes_password(app: &str) -> bool {
+    takes_username(app) || app == "deluge"
+}
+
+/// Whether `app` is signed in to with an API key.
+pub fn takes_api_key(app: &str) -> bool {
+    app == "qbittorrent" || !takes_password(app)
+}
 
 impl Connection {
     /// Whether this holds enough to reach `app`: a URL and an API key for the *arr
-    /// apps and Jellyfin, but only a URL for qBittorrent.
+    /// apps and Jellyfin, but only a URL for a download client.
     fn configured(&self, app: &str) -> bool {
-        !self.url.is_empty() && (app == LOGIN_APP || !self.api_key.is_empty())
+        !self.url.is_empty() && (takes_password(app) || !self.api_key.is_empty())
     }
 }
 
@@ -215,12 +228,9 @@ impl Store {
         let prefix = format!("{}_", app.to_uppercase());
         let var = |name: &str| Some(env::get(&format!("{prefix}{name}"))).filter(|v| !v.is_empty());
         let url = var("URL");
-        let api_key = var("API_KEY");
-        let (username, password) = if app == LOGIN_APP {
-            (var("USERNAME"), var("PASSWORD"))
-        } else {
-            (None, None)
-        };
+        let api_key = takes_api_key(app).then(|| var("API_KEY")).flatten();
+        let username = takes_username(app).then(|| var("USERNAME")).flatten();
+        let password = takes_password(app).then(|| var("PASSWORD")).flatten();
 
         if url.is_none() && api_key.is_none() && username.is_none() && password.is_none() {
             return match stored {
@@ -248,20 +258,20 @@ impl Store {
 }
 
 /// The environment variables that override `app`'s stored connection, in the order
-/// the Connections page lists them: `<APP>_URL` and `<APP>_API_KEY` for every app,
-/// plus `<APP>_USERNAME`/`<APP>_PASSWORD` for qBittorrent and `<APP>_ENABLED` for
-/// Jellyfin.
+/// the Connections page lists them: `<APP>_URL`, whichever of `<APP>_API_KEY`,
+/// `<APP>_USERNAME` and `<APP>_PASSWORD` it takes, and `<APP>_ENABLED` for Jellyfin.
 pub fn env_vars(app: &str) -> Vec<String> {
-    let extra: &[&str] = match app {
-        LOGIN_APP => &["USERNAME", "PASSWORD"],
-        "jellyfin" => &["ENABLED"],
-        _ => &[],
-    };
-    ["URL", "API_KEY"]
-        .iter()
-        .chain(extra)
-        .map(|name| format!("{}_{name}", app.to_uppercase()))
-        .collect()
+    [
+        ("URL", true),
+        ("API_KEY", takes_api_key(app)),
+        ("USERNAME", takes_username(app)),
+        ("PASSWORD", takes_password(app)),
+        ("ENABLED", app == "jellyfin"),
+    ]
+    .into_iter()
+    .filter(|(_, taken)| *taken)
+    .map(|(name, _)| format!("{}_{name}", app.to_uppercase()))
+    .collect()
 }
 
 fn load_or_generate_key(path: &str) -> anyhow::Result<[u8; KEY_BYTES]> {
@@ -440,9 +450,13 @@ mod tests {
         let (_dir, _path, s) = store();
         s.set("lidarr", conn("http://lidarr:8686", "")).unwrap();
         assert_eq!(s.effective("lidarr").1, Source::None);
-        s.set(LOGIN_APP, conn("http://stored:8080", "")).unwrap();
+        s.set("qbittorrent", conn("http://stored:8080", ""))
+            .unwrap();
         assert_eq!(
-            (s.effective(LOGIN_APP).0.enabled, s.effective(LOGIN_APP).1),
+            (
+                s.effective("qbittorrent").0.enabled,
+                s.effective("qbittorrent").1
+            ),
             (true, Source::Stored)
         );
 
@@ -451,9 +465,9 @@ mod tests {
             password: "stored-pass".into(),
             ..conn("http://stored:8080", "")
         };
-        s.set(LOGIN_APP, login).unwrap();
+        s.set("qbittorrent", login).unwrap();
         env::testing::set("QBITTORRENT_PASSWORD", "env-pass");
-        let (got, source) = s.effective(LOGIN_APP);
+        let (got, source) = s.effective("qbittorrent");
         assert_eq!(source, Source::Env);
         assert_eq!(
             (
@@ -464,10 +478,31 @@ mod tests {
             ("http://stored:8080", "stored-user", "env-pass")
         );
         env::testing::set("QBITTORRENT_USERNAME", "env-user");
-        assert_eq!(s.effective(LOGIN_APP).0.username, "env-user");
+        assert_eq!(s.effective("qbittorrent").0.username, "env-user");
         // The login variables mean nothing for an API-key app.
         env::testing::set("RADARR_USERNAME", "ignored");
         assert_eq!(s.effective("radarr").1, Source::None);
+    }
+
+    /// Each takes the variables it has a use for, and no others.
+    #[test]
+    fn every_download_client_needs_only_a_url() {
+        let (_dir, _path, s) = store();
+        for app in ["DELUGE", "TRANSMISSION"] {
+            for field in ["API_KEY", "USERNAME", "PASSWORD"] {
+                env::testing::set(&format!("{app}_{field}"), field);
+            }
+        }
+        for (app, username) in [("deluge", ""), ("transmission", "USERNAME")] {
+            s.set(app, conn("http://stored", "")).unwrap();
+            let (got, source) = s.effective(app);
+            assert_eq!((got.url.as_str(), source), ("http://stored", Source::Env));
+            let login = (got.username.as_str(), got.password.as_str());
+            assert_eq!(login, (username, "PASSWORD"));
+            assert_eq!(got.api_key, "");
+        }
+        // Anything else, known here or not, is signed in to with a key.
+        assert!(takes_api_key("apprise") && !takes_password("apprise"));
     }
 
     #[test]
@@ -477,6 +512,11 @@ mod tests {
             (
                 "qbittorrent",
                 "QBITTORRENT_URL QBITTORRENT_API_KEY QBITTORRENT_USERNAME QBITTORRENT_PASSWORD",
+            ),
+            ("deluge", "DELUGE_URL DELUGE_PASSWORD"),
+            (
+                "transmission",
+                "TRANSMISSION_URL TRANSMISSION_USERNAME TRANSMISSION_PASSWORD",
             ),
             ("jellyfin", "JELLYFIN_URL JELLYFIN_API_KEY JELLYFIN_ENABLED"),
         ] {

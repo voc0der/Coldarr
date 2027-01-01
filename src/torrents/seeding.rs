@@ -3,7 +3,7 @@ use std::time::Duration;
 use jiff::SignedDuration;
 
 use crate::config::{SeedingConfig, TrackerOverride};
-use crate::qbit::Torrent;
+use crate::downloader::Torrent;
 use crate::time::{Time, days};
 use crate::trackercache;
 
@@ -26,7 +26,7 @@ pub enum Seeding {
     },
 }
 
-/// A length of time qBittorrent reported, as the rest of the arithmetic wants it.
+/// A length of time the download client reported, as the rest of the arithmetic wants it.
 pub(super) fn signed(d: Duration) -> SignedDuration {
     SignedDuration::try_from(d).unwrap_or(SignedDuration::MAX)
 }
@@ -42,7 +42,7 @@ impl Seeding {
     /// forever requirement from any of them wins.
     ///
     /// How long it has seeded is an approximation: trackers count their own
-    /// announced time, which Coldarr can't see. qBittorrent's seeding time can
+    /// announced time, which Coldarr can't see. A client's seeding time can
     /// reset (a recheck, a re-add), and wall-clock time since it finished includes
     /// time it was stopped, so the smaller of the two is used, and the grace margin
     /// covers what's left of the difference.
@@ -56,7 +56,7 @@ impl Seeding {
             return Seeding::Unknown("its trackers haven't been scanned yet");
         };
         let Some(seeded) = torrent.seeding_time else {
-            return Seeding::Unknown("qBittorrent doesn't report how long it has seeded");
+            return Seeding::Unknown("the download client doesn't report how long it has seeded");
         };
         let mut seeded = signed(seeded);
         if !torrent.completed_on.is_zero() {

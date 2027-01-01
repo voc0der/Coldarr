@@ -4,7 +4,7 @@
 {% block content %}
 {% include "partials/settings_subnav.html" %}
 <h1>Orphaned Storage</h1>
-<p class="muted">Folders sitting on a configured tier path that no longer correspond to anything Radarr, Sonarr, Lidarr, Jellyfin, or qBittorrent still tracks - a deleted movie/series whose folder was never cleaned up, a failed import, a leftover from a prior reorganization. Something known to any one of those services is not an orphan, even if the others have never heard of it.</p>
+<p class="muted">Folders sitting on a configured tier path that no longer correspond to anything Radarr, Sonarr, Lidarr, Jellyfin, or your download client still tracks - a deleted movie/series whose folder was never cleaned up, a failed import, a leftover from a prior reorganization. Something known to any one of those services is not an orphan, even if the others have never heard of it.</p>
 
 {% include "partials/outcome.html" %}
 
@@ -52,7 +52,7 @@
     <h2 style="margin:0">Download folders</h2>
     {% if !downloads.is_empty() %}<p class="muted" style="margin:0">{{ downloads.len() }} item(s), {{ self.total(downloads) }} total</p>{% endif %}
   </div>
-  <p class="hint">Files and folders in your download folders that qBittorrent doesn't know about - a download removed without its files, or what's left of a move that didn't finish. Every entry is compared, loose files included.</p>
+  <p class="hint">Files and folders in your download folders that no connected download client knows about - a download removed without its files, or what's left of a move that didn't finish. Every entry is compared, loose files included.</p>
   {% if !deletable.is_empty() %}<div class="alert alert-warn">Coldarr can delete from download folders marked as not read-only. A delete is permanent, and is only offered for what the last scan found. Coldarr checks again with every service just before deleting, and won't touch anything that has come into use since.</div>{% endif %}
   {% if !read_only.is_empty() %}<p class="hint">Read-only, so no Delete button: {% for name in read_only %}{% if !loop.first %}, {% endif %}<strong>{{ name }}</strong>{% endfor %}. Mark a tier as not read-only under <a href="/settings/tiers">Storage tiers</a> to delete from it here.</p>{% endif %}
   {% if !downloads.is_empty() %}

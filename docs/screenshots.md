@@ -70,8 +70,8 @@ transfers left half-done by a crash.
 
 ## Connections
 
-Radarr, Sonarr, Jellyfin, and qBittorrent, each with a live connection test. The optional
-external URL is only used to build the Links column.
+Radarr, Sonarr, Jellyfin, and your download client - qBittorrent, Deluge or
+Transmission - each with a live connection test. The optional external URL is only used to build the Links column.
 
 ![Connections settings: Radarr, Sonarr, Jellyfin, and qBittorrent connected, with optional external URLs](assets/screenshots/connections-light.png#gh-light-mode-only)
 ![Connections settings: Radarr, Sonarr, Jellyfin, and qBittorrent connected, with optional external URLs](assets/screenshots/connections-dark.png#gh-dark-mode-only)

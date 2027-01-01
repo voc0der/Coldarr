@@ -2,10 +2,13 @@ use serde_json::{Value, json};
 
 use super::*;
 use crate::config::SeedingConfig;
+use crate::downloader::{Downloader, StatusError};
 use crate::history::{DownloadAction, DownloadEvent, DownloadLog};
 use crate::mover::{Executor as _, Landing, RequestError};
 use crate::qbit::{Auth, Client};
+use crate::testclients::{self, Transmission};
 use crate::testserver::{Reply, Request, Server};
+use crate::transmission;
 
 /// What a fake qBittorrent holds.
 #[derive(Default)]
@@ -170,7 +173,7 @@ impl Log {
     }
 }
 
-fn mover(qbit: Arc<Client>, files: FakeFiles, log: &Log) -> TorrentMover {
+fn mover(qbit: Arc<dyn Downloader>, files: FakeFiles, log: &Log) -> TorrentMover {
     TorrentMover::new(qbit, "seed", Arc::new(files), log.log.clone())
 }
 
@@ -244,7 +247,7 @@ fn refusals_before_or_by_the_request_mean_nothing_moved() {
         err.to_string(),
         "switching off Automatic Torrent Management for Album"
     );
-    let status = err.downcast_ref::<qbit::StatusError>().unwrap();
+    let status = err.downcast_ref::<StatusError>().unwrap();
     assert_eq!(
         status.code, 500,
         "qBittorrent's own answer is still inside it"
@@ -330,6 +333,38 @@ fn follows_a_move_until_it_lands() {
         &short,
         "500 bytes at /seed/music/Album so far, expected about 1000",
     );
+}
+
+/// Transmission answers nothing while it moves something, so once it does answer, a download
+/// that's still where it was isn't going anywhere.
+#[test]
+fn a_client_that_never_shows_a_move_is_believed_once_it_answers() {
+    let dir = tempfile::tempdir().unwrap();
+    let ssd = dir.path().to_str().unwrap();
+    let transmission = Transmission::new();
+    transmission.add("a", "Album", &[], ssd);
+    let url = &transmission.server.url;
+    let client = Arc::new(transmission::Client::new(url, "", testclients::password()));
+    let log = Log::new();
+    let mover = mover(client, FakeFiles::default(), &log);
+    let entry = MoveEntry {
+        hashes: vec!["a".into()],
+        from_path: ssd.into(),
+        ..entry()
+    };
+    // The first answer may be from before it got around to the move.
+    assert!(matches!(
+        mover.confirm_landed(&entry),
+        Landing::Unconfirmed(_)
+    ));
+    match mover.confirm_landed(&entry) {
+        Landing::Failed(err) => {
+            let want =
+                format!("move failed: Transmission stopped moving Album and left it at {ssd}");
+            assert_eq!(err.to_string(), want);
+        }
+        other => panic!("{other:?}"),
+    }
 }
 
 #[test]
@@ -501,7 +536,7 @@ mod removing {
 
     fn remove(client: Arc<Client>, log: &Log, removal: &Removal) -> Result<(), String> {
         let remover = Remover {
-            qbit: client,
+            client,
             trackers: Arc::new(tracker_hosts(&[
                 ("a", &["other.net"]),
                 ("b", &["other.net"]),

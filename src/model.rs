@@ -91,7 +91,7 @@ pub const DEFAULT_HOT_MAX_USED_PERCENT: f64 = 97.0;
 
 text_enum! {
     /// What a tier holds: library media that Radarr/Sonarr manage, or downloads
-    /// that qBittorrent seeds. The two are tiered by different rules and moved
+    /// that a download client seeds. The two are tiered by different rules and moved
     /// by different apps, but share everything about storage itself - mount
     /// checks, usage, shared-volume detection.
     TierDomain {
@@ -164,7 +164,7 @@ pub struct Tier {
     #[serde(deserialize_with = "null_default")]
     pub require_mount: bool,
     /// Marks a downloads tier as not read-only: Coldarr may delete files there
-    /// that qBittorrent doesn't know about, when someone asks it to from the
+    /// that no download client knows about, when someone asks it to from the
     /// Orphaned Storage page. Off by default, and never allowed on a library
     /// tier - Coldarr deletes no library files.
     #[serde(
@@ -184,7 +184,7 @@ impl Tier {
         }
     }
 
-    /// Whether the tier holds qBittorrent downloads.
+    /// Whether the tier holds a download client's downloads.
     pub fn is_downloads(&self) -> bool {
         self.domain == TierDomain::Downloads
     }

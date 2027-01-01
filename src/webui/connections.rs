@@ -1,18 +1,21 @@
-use anyhow::{bail, ensure};
+use anyhow::{anyhow, bail, ensure};
 use askama::Template;
 use hyper::StatusCode;
 use url::Url;
 
 use super::web::{Request, Response};
 use super::{Nav, Outcome, Server};
+use crate::config::DownloadClient;
 use crate::conncheck;
-use crate::secrets::{self, Connection, LOGIN_APP, Source};
+use crate::secrets::{self, Connection, Source, takes_api_key, takes_password, takes_username};
 
 #[derive(Template)]
 #[template(path = "connections.html")]
 struct ConnectionsPage {
     nav: Nav,
     outcome: Outcome,
+    /// The download client in use.
+    client: DownloadClient,
     rows: Vec<Row>,
 }
 
@@ -24,6 +27,8 @@ struct Row {
     /// Set through environment variables, which the page can't change.
     locked: bool,
     external_url: String,
+    /// The download client in use instead, for one that isn't.
+    unused_for: Option<&'static str>,
 }
 
 impl Row {
@@ -33,6 +38,8 @@ impl Row {
             "sonarr" => 8989,
             "lidarr" => 8686,
             "jellyfin" => 8096,
+            "deluge" => 8112,
+            "transmission" => 9091,
             _ => 8080,
         }
     }
@@ -43,17 +50,24 @@ impl Row {
             "lidarr" => Some(
                 "Optional. Coldarr doesn't move music libraries - it only asks Lidarr whether a music download has been imported before moving that download off the download drive.",
             ),
-            LOGIN_APP => Some(
+            _ if self.takes_password() => Some(
                 "Optional. Lets Coldarr move finished downloads from the download drive to seed storage once they've settled, and remove them once their trackers' seeding requirements are met - see Settings > Downloads.",
             ),
             _ => None,
         }
     }
 
-    /// qBittorrent's API key is optional: a username and password can stand in for it, or
-    /// neither, if its WebUI skips authentication for Coldarr's address.
-    fn uses_login(&self) -> bool {
-        self.app == LOGIN_APP
+    fn takes_api_key(&self) -> bool {
+        takes_api_key(self.app)
+    }
+
+    fn takes_username(&self) -> bool {
+        takes_username(self.app)
+    }
+
+    /// Only the download clients do, and every one of them can do without its credentials.
+    fn takes_password(&self) -> bool {
+        takes_password(self.app)
     }
 
     /// Whether the Links column on Plan and History can link into the app, which is all an
@@ -74,6 +88,7 @@ pub struct TestResult(pub anyhow::Result<String>);
 
 impl Server {
     pub(super) fn connections_page(&self, outcome: Outcome) -> Response {
+        let client = self.config().torrents.client;
         let row = |app| {
             let (conn, source) = self.connections.effective(app);
             // The external URL has no environment variable, so it's read from what's
@@ -85,14 +100,34 @@ impl Server {
                 conn,
                 locked: source == Source::Env,
                 external_url,
+                unused_for: takes_password(app)
+                    .then(|| client.title())
+                    .filter(|_| app != client.app()),
             }
         };
-        let rows = conncheck::APPS.map(row).into();
+        // A download client that's neither in use nor connected is only in the picker.
+        let shown = |row: &Row| row.unused_for.is_none() || !row.conn.url.is_empty();
+        let rows = conncheck::APPS.into_iter().map(row).filter(shown).collect();
         Response::page(&ConnectionsPage {
             nav: self.nav(),
             outcome,
+            client,
             rows,
         })
+    }
+
+    /// Changes which download client Coldarr works with. The connections themselves stay.
+    pub(super) fn choose_client(&self, request: &Request) -> Response {
+        let choose = || {
+            let client = DownloadClient::of(&request.field("client"))
+                .ok_or_else(|| anyhow!("unknown download client"))?;
+            self.update_config(|config| {
+                config.torrents.client = client;
+                Ok(())
+            })?;
+            Ok(format!("Download client set to {}.", client.title()))
+        };
+        self.connections_page(Some(choose()))
     }
 
     /// Runs one form's change to an app's connection, and shows the page with the outcome.
@@ -120,7 +155,7 @@ impl Server {
             conn.username = request.trimmed("username");
             fill_secrets(app, &mut conn, request, &saved)?;
             ensure!(
-                !conn.api_key.is_empty() || app == LOGIN_APP,
+                !conn.api_key.is_empty() || takes_password(app),
                 "API key is required"
             );
             self.connections.set(app, conn)?;
@@ -169,7 +204,7 @@ impl Server {
             conn.url.clone_from(&effective.url);
         }
         let result = fill_secrets(app, &mut conn, request, &effective).and_then(|()| {
-            if app == LOGIN_APP {
+            if takes_password(app) {
                 ensure!(!conn.url.is_empty(), "URL is required to test");
             } else if conn.url.is_empty() || conn.api_key.is_empty() {
                 bail!("URL and API key are required to test");
@@ -194,14 +229,15 @@ fn fill_secrets(
     saved: &Connection,
 ) -> anyhow::Result<()> {
     let moved = !same_address(&conn.url, &saved.url);
-    // qBittorrent alone can do without a key, so it has a box to drop the saved one.
-    let forget_key = app == LOGIN_APP && request.checked("clear_api_key");
+    // qBittorrent alone can do without its key, so it has a box to drop the saved one.
+    let optional_key = takes_api_key(app) && takes_password(app);
+    let forget_key = optional_key && request.checked("clear_api_key");
 
     conn.api_key = request.trimmed("api_key");
     if forget_key {
         conn.api_key.clear();
     } else if conn.api_key.is_empty() && !saved.api_key.is_empty() {
-        let or_forget = if app == LOGIN_APP {
+        let or_forget = if optional_key {
             ", or tick Forget the saved API key"
         } else {
             ""
@@ -213,9 +249,10 @@ fn fill_secrets(
         conn.api_key.clone_from(&saved.api_key);
     }
 
-    // Without a username there's no login at all, so an old password mustn't linger.
+    // Where there's a username to give, a password without one is no login at all, so an old
+    // one mustn't linger.
     conn.password.clear();
-    if app == LOGIN_APP && !conn.username.is_empty() {
+    if takes_password(app) && (!takes_username(app) || !conn.username.is_empty()) {
         conn.password = request.field("password");
         if conn.password.is_empty() && !saved.password.is_empty() {
             ensure!(

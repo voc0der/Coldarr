@@ -1,15 +1,26 @@
-//! Tests a Radarr/Sonarr/Lidarr/Jellyfin/qBittorrent connection against the app's
-//! own API - shared by the CLI's `connections test` command and the web GUI's "Test
+//! Tests a connection to an app - Radarr, Sonarr, Lidarr, Jellyfin or a download client -
+//! against its own API. Shared by the CLI's `connections test` command and the web GUI's "Test
 //! connection" button so both exercise the exact same check.
+
+use std::sync::Arc;
 
 use anyhow::bail;
 
 use crate::arrapi::{LidarrClient, RadarrClient, SonarrClient};
+use crate::downloader::Downloader;
 use crate::secrets::Connection;
-use crate::{jellyfin, qbit};
+use crate::{deluge, jellyfin, qbit, transmission};
 
 /// The connections Coldarr knows how to test.
-pub const APPS: [&str; 5] = ["radarr", "sonarr", "lidarr", "jellyfin", "qbittorrent"];
+pub const APPS: [&str; 7] = [
+    "radarr",
+    "sonarr",
+    "lidarr",
+    "jellyfin",
+    "qbittorrent",
+    "deluge",
+    "transmission",
+];
 
 pub fn valid(app: &str) -> bool {
     APPS.contains(&app)
@@ -23,31 +34,47 @@ pub fn test(app: &str, conn: &Connection) -> anyhow::Result<String> {
         "radarr" => RadarrClient::new(&conn.url, &conn.api_key).ping(),
         "sonarr" => SonarrClient::new(&conn.url, &conn.api_key).ping(),
         "lidarr" => LidarrClient::new(&conn.url, &conn.api_key).ping(),
-        "qbittorrent" => qbit_client(conn).version(),
         "jellyfin" => {
             let (version, _) = jellyfin::Client::new(&conn.url, &conn.api_key).ping()?;
             Ok(version)
         }
-        _ => bail!("unknown app {app:?}"),
+        _ => match downloader(app, conn) {
+            Some(client) => client.version(),
+            None => bail!("unknown app {app:?}"),
+        },
     }
 }
 
-/// Builds a qBittorrent client from a stored or effective connection - the one
-/// place a connection's fields are mapped onto qBittorrent's three ways of signing
-/// in.
-pub fn qbit_client(conn: &Connection) -> qbit::Client {
-    qbit::Client::new(
-        &conn.url,
-        qbit::Auth {
-            api_key: conn.api_key.clone(),
-            username: conn.username.clone(),
-            password: conn.password.clone(),
-        },
-    )
+/// Builds the client for a download client's stored or effective connection - the one place
+/// a connection's fields are mapped onto each one's way of signing in. `None` for an app
+/// that isn't one.
+pub fn downloader(app: &str, conn: &Connection) -> Option<Arc<dyn Downloader>> {
+    let Connection {
+        url,
+        api_key,
+        username,
+        password,
+        ..
+    } = conn;
+    Some(match app {
+        "qbittorrent" => Arc::new(qbit::Client::new(
+            url,
+            qbit::Auth {
+                api_key: api_key.clone(),
+                username: username.clone(),
+                password: password.clone(),
+            },
+        )),
+        "deluge" => Arc::new(deluge::Client::new(url, password)),
+        "transmission" => Arc::new(transmission::Client::new(url, username, password)),
+        _ => return None,
+    })
 }
 
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
+
     use super::*;
     use crate::testserver::{Reply, Request, Server};
 
@@ -58,6 +85,20 @@ mod tests {
             }
             "/api/v2/auth/login" => Reply::ok("Fails."),
             "/api/v2/app/version" => Reply::ok("1.2.3"),
+            "/json" => match r.json()["method"].as_str().unwrap() {
+                "auth.login" => {
+                    Reply::json(&json!({ "result": r.json()["params"][0] == "secret" }))
+                }
+                "web.connected" => Reply::json(&json!({ "result": true })),
+                "label.get_labels" => Reply::json(&json!({ "result": [] })),
+                _ => Reply::json(&json!({ "result": "1.2.3" })),
+            },
+            "/transmission/rpc" if r.header("authorization") == "Basic YWRtaW46bm9wZQ==" => {
+                Reply::status(401, "")
+            }
+            "/transmission/rpc" => Reply::json(&json!({
+                "result": "success", "arguments": { "version": "1.2.3 (0)", "rpc-version": 17 },
+            })),
             _ => Reply::ok(r#"{"version": "1.2.3", "Version": "1.2.3"}"#),
         }
     }
@@ -69,6 +110,8 @@ mod tests {
             let mut conn = Connection {
                 url: server.url.clone(),
                 api_key: "key".into(),
+                username: "admin".into(),
+                password: "secret".into(),
                 ..Connection::default()
             };
             for app in APPS {
@@ -79,14 +122,14 @@ mod tests {
             // will.
             conn = Connection {
                 api_key: String::new(),
-                username: "admin".into(),
-                password: "secret".into(),
                 ..conn
             };
             test("qbittorrent", &conn).unwrap();
             assert_eq!(server.requests().last().unwrap().header("cookie"), "SID=s");
             conn.password = "nope".into();
-            assert!(test("qbittorrent", &conn).is_err());
+            for app in ["qbittorrent", "deluge", "transmission"] {
+                assert!(test(app, &conn).is_err(), "{app}");
+            }
         }
     }
 

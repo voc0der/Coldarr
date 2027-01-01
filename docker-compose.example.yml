@@ -69,6 +69,13 @@ services:
       # QBITTORRENT_API_KEY: ${QBITTORRENT_API_KEY}
       # QBITTORRENT_USERNAME: admin
       # QBITTORRENT_PASSWORD: ${QBITTORRENT_PASSWORD}
+      # Or Deluge (its Web UI) or Transmission - then also pick it on the
+      # Connections page, or set torrents.client in coldarr.yaml.
+      # DELUGE_URL: http://deluge:8112
+      # DELUGE_PASSWORD: ${DELUGE_PASSWORD}
+      # TRANSMISSION_URL: http://transmission:9091
+      # TRANSMISSION_USERNAME: admin
+      # TRANSMISSION_PASSWORD: ${TRANSMISSION_PASSWORD}
       # LIDARR_URL: http://lidarr:8686
       # LIDARR_API_KEY: ${LIDARR_API_KEY}
     volumes:
@@ -89,7 +96,7 @@ services:
       - /mnt/sat1:/mnt/sat1:ro
       - /mnt/sat2:/mnt/sat2:ro
       # Optional - download tiering: the download drive and seed storage, at
-      # the SAME paths qBittorrent uses. qBittorrent does the moving, so :ro
+      # the SAME paths your download client uses. The client does the moving, so :ro
       # is fine - unless you mark a downloads tier as not read-only to delete
       # orphaned files from the Orphaned Storage page.
       # - /mnt/ssd/downloads:/downloads:ro

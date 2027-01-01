@@ -5,9 +5,10 @@ use super::reservations::Reservations;
 use super::*;
 use crate::config::{LabelAction, LabelRule, RemovalMode};
 use crate::diskusage::{Usage, UsageMap, percent_used};
+use crate::downloader::Torrent;
 use crate::importcache::ImportKey;
 use crate::logging::capture;
-use crate::qbit::Torrent;
+use crate::qbit;
 use crate::time::days;
 use crate::torrents::{Download, State};
 
@@ -394,7 +395,7 @@ fn on_disk(path: &str, device_id: Option<u64>, used: Option<u64>) -> (String, Pa
 
 fn unfinished(state: &str, save_path: &str, name: &str, amount_left: i64) -> Torrent {
     Torrent {
-        state: state.into(),
+        state: qbit::state(state),
         save_path: save_path.into(),
         content_path: format!("{save_path}/{name}"),
         amount_left,

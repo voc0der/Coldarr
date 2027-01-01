@@ -69,7 +69,7 @@ path. See [Jellyfin](../configuration/jellyfin.md).
 
 ## Downloads
 
-With qBittorrent connected and downloads tiers set up, there's a second,
+With a download client connected and downloads tiers set up, there's a second,
 separate kind of run: finished downloads move from the download drive to
 seed storage once they've settled (and been imported, if an *arr app
 imports them), one at a time, each confirmed before the next starts, and
@@ -79,7 +79,7 @@ dry run first, then Apply - from the Downloads page or a schedule. See
 [Downloads and seeding](../configuration/downloads.md).
 
 A library apply and a downloads apply never run at the same time, and
-neither starts while Radarr, Sonarr, or qBittorrent is still moving
+neither starts while Radarr, Sonarr, or your download client is still moving
 something: moves in one can be filling the disk the other is measuring.
 
 ## Confirmation

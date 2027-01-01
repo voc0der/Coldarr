@@ -39,7 +39,7 @@ impl Store {
     }
 
     /// Keeps each confirmation not already known, and drops every one whose hash
-    /// isn't in `keep` - downloads qBittorrent no longer has, so the file doesn't
+    /// isn't in `keep` - downloads the client no longer has, so the file doesn't
     /// grow forever. It writes only when something changed.
     pub fn record(
         &self,
@@ -94,7 +94,7 @@ mod tests {
             "a confirmation is per app"
         );
 
-        // DEF is gone from qBittorrent; recording nothing new still prunes it.
+        // DEF is gone from the client; recording nothing new still prunes it.
         store.record(&[], &keep(&["ABC"]), now).unwrap();
         let store = Store::load(&path).unwrap();
         assert!(store.imported("radarr", "ABC") && !store.imported("sonarr", "DEF"));

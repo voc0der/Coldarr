@@ -10,7 +10,7 @@ Values inside the YAML file can also use `${VAR}` substitution.
 
 | Configure | Reference |
 | --- | --- |
-| Radarr, Sonarr, Lidarr, Jellyfin, and qBittorrent connections | [Connections](connections.md) |
+| Radarr, Sonarr, Lidarr, Jellyfin, and download client connections | [Connections](connections.md) |
 | Container mounts, password, OIDC, HTTPS, and environment variables | [Docker and environment](docker.md) |
 | Hot and cold storage, fill limits, and mount checks | [Storage tiers](tiers.md) |
 | Moving finished downloads to seed storage, seeding rules, and removal | [Downloads and seeding](downloads.md) |

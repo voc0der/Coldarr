@@ -9,13 +9,13 @@ use super::executor::by_hash;
 use super::groups::sharing;
 use super::{Download, Imports, Seeding, State, cleaned};
 use crate::config::SeedingConfig;
+use crate::downloader::Downloader;
 use crate::history::{DownloadAction, DownloadEvent, DownloadLog};
 use crate::paths;
-use crate::qbit;
 use crate::time::Time;
 use crate::trackercache;
 
-/// Downloads done seeding, removed from qBittorrent together: every one that's done
+/// Downloads done seeding, removed from the download client together: every one that's done
 /// among a set sharing files.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Removal {
@@ -26,7 +26,7 @@ pub struct Removal {
     pub size_bytes: i64,
     pub tier_name: String,
     /// Names a download that isn't being removed and still uses these files: then
-    /// only the finished downloads leave qBittorrent, and the files stay for it to go
+    /// only the finished downloads leave the client, and the files stay for it to go
     /// on seeding. `None` means the files go too.
     pub kept_for: Option<String>,
     /// The shortest time any of them has seeded, and the requirement it met.
@@ -71,7 +71,7 @@ pub struct RemovalPlan {
 ///     folder;
 ///   - never the files of a download that isn't being removed: downloads sharing
 ///     files are removed together, and if any of them isn't done, the done ones leave
-///     qBittorrent but their files stay;
+///     the client but their files stay;
 ///   - and at most `limit` downloads a run.
 pub fn plan_removals(
     downloads: &[Download],
@@ -165,9 +165,9 @@ fn overlapping<'a>(path: &str, library_paths: &'a [String]) -> Option<&'a str> {
     })
 }
 
-/// Carries out removals through qBittorrent.
+/// Carries out removals through the download client.
 pub struct Remover {
-    pub qbit: Arc<qbit::Client>,
+    pub client: Arc<dyn Downloader>,
     pub trackers: Arc<trackercache::Snapshot>,
     pub seeding: SeedingConfig,
     pub log: Arc<DownloadLog>,
@@ -175,25 +175,24 @@ pub struct Remover {
 
 impl Remover {
     /// Removes one removal's downloads - with their files only when nothing else
-    /// needs them - after asking qBittorrent again that each is still finished, still
+    /// needs them - after asking the client again that each is still finished, still
     /// where the plan found it, and still done seeding: a plan can be minutes old,
-    /// and qBittorrent's seeding time can reset. It then checks qBittorrent no longer
+    /// and a client's seeding time can reset. It then checks the client no longer
     /// lists them, and logs the removal.
     pub fn remove(&self, r: &Removal, now: Time) -> anyhow::Result<()> {
-        let found =
-            by_hash(self.qbit.torrents_by_hash(&r.hashes).with_context(|| {
-                format!("checking {} with qBittorrent before removing it", r.name)
-            })?);
+        let client = self.client.name();
+        let found = self
+            .client
+            .torrents_by_hash(&r.hashes)
+            .with_context(|| format!("checking {} with {client} before removing it", r.name))?;
+        let found = by_hash(found);
         for hash in &r.hashes {
             let Some(t) = found.get(hash) else {
-                bail!(
-                    "{} is no longer in qBittorrent - nothing was removed",
-                    r.name
-                );
+                bail!("{} is no longer in {client} - nothing was removed", r.name);
             };
             ensure!(
-                t.complete() && qbit::seeding(&t.state),
-                "{} isn't finished right now (qBittorrent reports {}) - nothing was removed",
+                t.complete() && t.state.seeding(),
+                "{} isn't finished right now ({client} reports {}) - nothing was removed",
                 t.name,
                 t.state
             );
@@ -210,16 +209,16 @@ impl Remover {
         }
 
         let delete_files = r.kept_for.is_none();
-        self.qbit
+        self.client
             .delete(&r.hashes, delete_files)
             .with_context(|| format!("removing {}", r.name))?;
         let left = self
-            .qbit
+            .client
             .torrents_by_hash(&r.hashes)
             .with_context(|| format!("checking {} was removed", r.name))?;
         ensure!(
             left.is_empty(),
-            "qBittorrent still lists {} after removing it",
+            "{client} still lists {} after removing it",
             r.name
         );
 

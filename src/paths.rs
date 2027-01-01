@@ -1,5 +1,5 @@
 //! Lexical path handling for the paths Coldarr compares as text: tier paths
-//! from its settings, and folders as Radarr, Sonarr, Jellyfin and qBittorrent
+//! from its settings, and folders as Radarr, Sonarr, Jellyfin and the download clients
 //! name them. Nothing here touches the disk.
 
 /// The shortest equivalent path: no repeated or trailing slashes, no `.`, and

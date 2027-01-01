@@ -7,9 +7,10 @@ use super::scheduler::Task;
 use super::web::{Request, Response};
 use super::{Nav, Outcome, Server, filters};
 use crate::config::{
-    LabelAction, LabelRule, RemovalConfig, RemovalMode, TorrentsConfig, TrackerOverride,
-    normalize_tracker_host,
+    DownloadClient, LabelAction, LabelRule, RemovalConfig, RemovalMode, TorrentsConfig,
+    TrackerOverride, normalize_tracker_host,
 };
+use crate::downloader::LabelKind;
 use crate::engine::Engine;
 use crate::time::Time;
 
@@ -19,10 +20,10 @@ struct DownloadsSettings {
     nav: Nav,
     outcome: Outcome,
     config: TorrentsConfig,
-    /// qBittorrent's categories, to pick the seed label from.
-    categories: Vec<String>,
+    /// What the seed label can be picked from: every label of the kind it will be.
+    seed_labels: Vec<String>,
     labels: Vec<Label>,
-    /// Why qBittorrent's labels couldn't be read. The saved rules still show, and can still
+    /// Why the client's labels couldn't be read. The saved rules still show, and can still
     /// be changed.
     labels_error: Option<String>,
     /// Each override, and how many scanned downloads use its tracker right now. One that
@@ -36,12 +37,22 @@ struct DownloadsSettings {
     trackers_scanned: Time,
 }
 
-/// A category or tag, and the rule saved for it, if any.
+impl DownloadsSettings {
+    /// What the client calls its labels.
+    fn kinds(&self) -> &'static str {
+        match self.config.client {
+            DownloadClient::Qbittorrent => "categories and tags",
+            DownloadClient::Deluge | DownloadClient::Transmission => "labels",
+        }
+    }
+}
+
+/// One of the client's labels, and the rule saved for it, if any.
 struct Label {
     name: String,
-    /// How qBittorrent uses it now: as a "category", a "tag", or both. Empty for a saved
-    /// rule whose label it no longer has. Those are kept until someone removes them: a
-    /// category can go and come back, and nobody should have to set it up again.
+    /// How the client uses it now: in qBittorrent as a "category", a "tag", or both. Empty
+    /// for a saved rule whose label it no longer has. Those are kept until someone removes
+    /// them: a label can go and come back, and nobody should have to set it up again.
     used_as: String,
     rule: LabelRule,
     is_seed_label: bool,
@@ -53,24 +64,22 @@ const IMPORTERS: [(&str, &str); 3] = [
     ("lidarr", "Lidarr"),
 ];
 
-/// How qBittorrent uses each of its labels.
-type Uses = BTreeMap<String, Vec<&'static str>>;
+/// How the client uses each of its labels.
+type Uses = BTreeMap<String, Vec<LabelKind>>;
 
 fn read_labels(engine: &Engine) -> anyhow::Result<Uses> {
-    let Some(qbit) = &engine.qbit else {
-        bail!("qBittorrent isn't connected, so only saved rules are shown.");
+    let name = engine.config.torrents.client.title();
+    let Some(client) = engine.downloader() else {
+        bail!("{name} isn't connected, so only saved rules are shown.");
     };
-    let read = || -> anyhow::Result<Uses> {
-        let mut uses = Uses::new();
-        for name in qbit.categories()?.into_keys() {
-            uses.entry(name).or_default().push("category");
-        }
-        for tag in qbit.tags()? {
-            uses.entry(tag).or_default().push("tag");
-        }
-        Ok(uses)
-    };
-    read().context("Couldn't read qBittorrent's labels, so only saved rules are shown")
+    let labels = client
+        .labels()
+        .with_context(|| format!("Couldn't read {name}'s labels, so only saved rules are shown"))?;
+    let mut uses = Uses::new();
+    for label in labels {
+        uses.entry(label.name).or_default().push(label.kind);
+    }
+    Ok(uses)
 }
 
 impl Server {
@@ -86,7 +95,7 @@ impl Server {
             Ok(uses) => (uses, None),
             Err(err) => (Uses::new(), Some(err)),
         };
-        // Every label qBittorrent has, and then every saved rule for one it doesn't. Each
+        // Every label the client has, and then every saved rule for one it doesn't. Each
         // group is in alphabetical order, so the table reads the same from one visit to the
         // next.
         let missing = config.labels.iter().map(|rule| rule.label.clone());
@@ -95,14 +104,16 @@ impl Server {
             name: name.clone(),
             used_as: uses
                 .get(name)
-                .map(|uses| uses.join(" and "))
-                .unwrap_or_default(),
+                .map(|uses| uses.iter().map(LabelKind::to_string).collect::<Vec<_>>())
+                .unwrap_or_default()
+                .join(" and "),
             rule: config.rule(name).cloned().unwrap_or_default(),
             is_seed_label: *name == config.seed_label,
         };
         let labels = uses.keys().chain(&missing).map(label).collect();
-        let is_category =
-            |(name, uses): (&String, &Vec<&str>)| uses.contains(&"category").then(|| name.clone());
+        let fits_seeds = |(name, uses): (&String, &Vec<LabelKind>)| {
+            (*uses != [LabelKind::Tag]).then(|| name.clone())
+        };
 
         let mut overrides = config.seeding.overrides.clone();
         overrides.sort_by(|a, b| a.host.cmp(&b.host));
@@ -113,14 +124,15 @@ impl Server {
             let known = engine.trackers.get();
             tracker_hosts.extend(known.seen.keys().cloned());
             trackers = Some(known);
-            match engine.qbit.as_ref().map(|qbit| qbit.torrents()) {
+            match engine.downloader().map(|client| client.torrents()) {
                 Some(Ok(torrents)) => {
                     let hosts = torrents.into_iter().map(|torrent| torrent.tracker_host);
                     tracker_hosts.extend(hosts.filter(|host| !host.is_empty()));
                 }
                 Some(Err(err)) => {
                     tracker_error = Some(format!(
-                        "Couldn't read qBittorrent's current trackers: {err:#}"
+                        "Couldn't read {}'s current trackers: {err:#}",
+                        config.client.title()
                     ));
                 }
                 None => {}
@@ -137,7 +149,7 @@ impl Server {
         Response::page(&DownloadsSettings {
             nav: self.nav(),
             outcome,
-            categories: uses.iter().filter_map(is_category).collect(),
+            seed_labels: uses.iter().filter_map(fits_seeds).collect(),
             labels,
             labels_error,
             overrides: overrides.into_iter().map(count).collect(),
@@ -167,7 +179,10 @@ impl Server {
             ensure!(!seed_label.is_empty(), "the seed label can't be empty");
             config.settle_days = settle_days;
             config.seed_label = seed_label;
-            config.allow_disabling_auto_tmm = request.checked("allow_disabling_auto_tmm");
+            // The form only asks where it means anything.
+            if config.client == DownloadClient::Qbittorrent {
+                config.allow_disabling_auto_tmm = request.checked("allow_disabling_auto_tmm");
+            }
             Ok(())
         })
     }

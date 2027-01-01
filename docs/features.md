@@ -14,9 +14,9 @@ it.
 - Anything that looks safe to move gets ranked coldest-and-biggest-first, and
   cold drives get packed toward a usage target you set.
 - It never moves a file itself. It asks Radarr/Sonarr to do the move
-  (their own bulk-move API) - or qBittorrent, for downloads - so their
+  (their own bulk-move API) - or your download client, for downloads - so their
   database never drifts out of sync with what's actually on disk. Finished
-  seeds you've chosen to have removed go through qBittorrent too. The only
+  seeds you've chosen to have removed go through the client too. The only
   files Coldarr deletes itself are orphaned files in a download folder
   you've marked as not read-only, when you click Delete on them.
 - Moves happen one at a time per physical drive, and Coldarr waits for each
@@ -29,8 +29,8 @@ it.
 
 ## Downloads, too
 
-Connect qBittorrent and Coldarr runs your download drive as a revolving
-door:
+Connect qBittorrent, Deluge or Transmission and Coldarr runs your download
+drive as a revolving door:
 
 - Downloads land on fast storage and are left alone while they download.
 - Once one has finished, sat for a few days, and been imported by
@@ -41,11 +41,11 @@ door:
   done, it can be cleared out - report-only first if you like, never
   touching a download nobody imported, one sharing files with another that
   still needs them, or anything near your library.
-- Orphaned Storage checks the download folders against qBittorrent file by
+- Orphaned Storage checks the download folders against your client file by
   file, so leftovers from removed downloads or unfinished moves show up.
 
 Cross-seeds move together, labels you haven't set up are left alone, and
-nothing moves while qBittorrent is still moving something. See
+nothing moves while the client is still moving something. See
 [Downloads and seeding](configuration/downloads.md).
 
 ## Why bother splitting hot/cold at all
@@ -94,7 +94,7 @@ Verbose if you also want a ping per item, not just the summary; it's off by
 default so a big move doesn't spam you.
 
 **Settings > Scheduler** adds five jobs, all off until you turn them on
-(and three more for downloads, with qBittorrent connected - see
+(and three more for downloads, with a download client connected - see
 [Downloads and seeding](configuration/downloads.md#scheduled-tasks)):
 
 - **Run the Plan** - does exactly what clicking Apply does, just on a
@@ -112,7 +112,7 @@ default so a big move doesn't spam you.
   Radarr/Sonarr are still going to replace them. Run the Plan always does
   this first anyway, so its data is current even with this job off.
 - **Scan for Orphaned Storage** - walks your tier paths for folders nothing
-  in Radarr, Sonarr, Lidarr, Jellyfin, or qBittorrent tracks anymore, and
+  in Radarr, Sonarr, Lidarr, Jellyfin, or your download client tracks anymore, and
   lists them on the Orphaned Storage page.
 
 Pick one or more **Weekly Omit Days** at the top of the page to create a
@@ -129,4 +129,4 @@ again.
 
 - No Plex - Jellyfin only, for now
 - No watch-history/play-count scoring - Favorites are in, that's it
-- qBittorrent is the only download client it works with
+- One download client at a time - qBittorrent, Deluge or Transmission

@@ -7,7 +7,9 @@ pub mod cli;
 pub mod config;
 pub mod conncheck;
 pub mod cutoffcache;
+pub mod deluge;
 pub mod diskusage;
+pub mod downloader;
 pub mod engine;
 pub mod env;
 pub mod errors;
@@ -33,8 +35,11 @@ pub mod scoring;
 pub mod secrets;
 pub mod store;
 #[cfg(test)]
+mod testclients;
+#[cfg(test)]
 pub mod testserver;
 pub mod time;
 pub mod torrents;
 pub mod trackercache;
+pub mod transmission;
 pub mod webui;

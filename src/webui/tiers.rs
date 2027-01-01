@@ -34,7 +34,7 @@ struct TierForm {
     /// The name of the tier being edited, if it isn't a new one.
     editing: Option<String>,
     tier: Tier,
-    /// Offers the choice between a library and a downloads tier - once qBittorrent is
+    /// Offers the choice between a library and a downloads tier - once a download client is
     /// connected, or for a tier that's already downloads - so a library-only setup never
     /// sees it.
     shows_domain: bool,

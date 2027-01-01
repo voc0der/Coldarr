@@ -17,8 +17,9 @@ multi-stage build that cross-compiles for each architecture (see `Dockerfile`).
 The source is one crate. `src/main.rs` only calls `src/cli/`, and each other
 module under `src/` starts with a comment saying what it's for: `engine` ties the
 rest together for the CLI, `webui` and `scheduler` alike, `scoring` and `planner`
-decide what should move, `mover` carries it out, and `arrapi`, `jellyfin` and `qbit`
-talk to the other apps. The web GUI's pages are in `templates/`, and the files it
+decide what should move, `mover` carries it out, and `arrapi` and `jellyfin` talk to
+the other apps. What Coldarr needs from a download client is the trait in `downloader`,
+which `qbit`, `deluge` and `transmission` each implement. The web GUI's pages are in `templates/`, and the files it
 serves as they are in `static/`.
 
 ## Testing
@@ -38,8 +39,8 @@ fails, in CI too, while any line is uncovered. It needs one extra tool; see
 
 Every module has tests, including `src/cli/` (run through its real command line, and
 in `tests/` as a separate process) and the `src/webui/` handlers (called directly,
-against fake Radarr/Sonarr/Lidarr/Jellyfin/qBittorrent servers and a fake OIDC
-provider). What tests can't tell you is how a page looks - the web GUI is a set of
+against fake servers for Radarr, Sonarr, Lidarr, Jellyfin and each download client, and
+a fake OIDC provider). What tests can't tell you is how a page looks - the web GUI is a set of
 [Askama](https://askama.rs) templates with no JS framework, so verifying a UI change
 still means actually running the server and looking at it:
 
@@ -223,8 +224,7 @@ in it that has a fix, it starts a new nightly of `main` itself.
 - Plex support alongside Jellyfin
 - Jellyfin play-history/play-count and request-history (Jellyseerr/
   Overseerr) as scoring inputs (Favorites are already in)
-- Download clients other than qBittorrent, ratio-based seeding rules, and
-  sending downloads to different seed drives by label
+- Ratio-based seeding rules, and sending downloads to different seed drives by label
 - Editing policy thresholds (tags, cooldown, score threshold) through the
   GUI, not just tiers/connections/notifications/scheduler
 - Translations for the web GUI - it's English-only today, with strings

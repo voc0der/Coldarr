@@ -57,7 +57,7 @@ impl Server {
 
     fn preview_plan(&self) -> anyhow::Result<Preview> {
         let engine = self.engine()?;
-        // A plan made while Radarr/Sonarr or qBittorrent are still carrying out earlier moves
+        // A plan made while Radarr/Sonarr or the download client are still carrying out earlier moves
         // is built from mid-move disk numbers: it will happily propose filling a drive whose
         // free space is already spoken for. It's refused rather than shown with a caveat, as
         // acting on one is exactly how drives get overfilled.

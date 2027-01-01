@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 use base64::Engine as _;
 use cookie_store::CookieStore;
 use ureq::Agent;
-use ureq::http::{Request, header};
+use ureq::http::{HeaderMap, Request, header};
 use ureq::tls::{RootCerts, TlsConfig};
 use url::{Host, Url, form_urlencoded};
 
@@ -47,6 +47,8 @@ pub enum Error {
     Build(String),
     /// Nothing usable came back.
     Transport(String),
+    /// Nothing came back in time. The request may well have arrived.
+    TimedOut,
 }
 
 impl fmt::Display for Error {
@@ -54,6 +56,7 @@ impl fmt::Display for Error {
         match self {
             Error::Build(msg) => write!(f, "building request: {msg}"),
             Error::Transport(msg) => f.write_str(msg),
+            Error::TimedOut => f.write_str("timed out"),
         }
     }
 }
@@ -63,6 +66,7 @@ impl std::error::Error for Error {}
 #[derive(Debug)]
 pub struct Response {
     pub status: u16,
+    headers: HeaderMap,
     pub body: Vec<u8>,
 }
 
@@ -73,6 +77,12 @@ impl Response {
 
     pub fn text(&self) -> String {
         String::from_utf8_lossy(&self.body).into_owned()
+    }
+
+    /// A header's value, or "" without one that's readable.
+    pub fn header(&self, name: &str) -> &str {
+        let value = self.headers.get(name).and_then(|value| value.to_str().ok());
+        value.unwrap_or_default()
     }
 }
 
@@ -264,7 +274,12 @@ impl Client {
                     .limit(u64::MAX)
                     .read_to_vec()
                     .map_err(|e| Error::Transport(format!("reading response: {e}")))?;
-                return Ok(Response { status, body });
+                let headers = std::mem::take(response.headers_mut());
+                return Ok(Response {
+                    status,
+                    headers,
+                    body,
+                });
             };
             url = url
                 .join(&location)
@@ -335,7 +350,7 @@ impl Client {
 
         let remaining = deadline.saturating_duration_since(Instant::now());
         if remaining.is_zero() {
-            return Err(Error::Transport("timed out".to_string()));
+            return Err(Error::TimedOut);
         }
         let agent = self.agent(url);
         let build = |e: ureq::http::Error| Error::Build(e.to_string());
@@ -358,7 +373,10 @@ impl Client {
                 agent.run(request)
             }
         };
-        let response = sent.map_err(|e| Error::Transport(describe(&e)))?;
+        let response = sent.map_err(|e| match e {
+            ureq::Error::Timeout(_) => Error::TimedOut,
+            e => Error::Transport(describe(&e)),
+        })?;
 
         if let Some(jar) = &self.cookies {
             let mut jar = jar.lock().unwrap();
@@ -379,6 +397,15 @@ fn describe(e: &ureq::Error) -> String {
     }
 }
 
+/// An Authorization header for a username and password.
+pub fn basic_auth(username: &[u8], password: &[u8]) -> String {
+    let raw = [username, b":", password].concat();
+    format!(
+        "Basic {}",
+        base64::engine::general_purpose::STANDARD.encode(raw)
+    )
+}
+
 /// Whether credentials meant for `origin` may go to `host`: only to the same
 /// host or a subdomain of it.
 fn same_site(origin: &str, host: &str) -> bool {
@@ -396,17 +423,16 @@ fn is_ip(host: &str) -> bool {
 
 fn basic_auth_from(url: &Url) -> String {
     let decode = |s| percent_encoding::percent_decode_str(s).collect::<Vec<u8>>();
-    let mut raw = decode(url.username());
-    raw.push(b':');
-    raw.extend(decode(url.password().unwrap_or_default()));
-    format!(
-        "Basic {}",
-        base64::engine::general_purpose::STANDARD.encode(raw)
+    basic_auth(
+        &decode(url.username()),
+        &decode(url.password().unwrap_or_default()),
     )
 }
 
 #[cfg(test)]
 mod tests {
+    use std::io::{Read as _, Write as _};
+
     use super::*;
     use crate::testserver::{Reply, Server};
 
@@ -584,15 +610,27 @@ mod tests {
         });
         let start = Instant::now();
         let quick = Client::new(Duration::from_millis(50));
-        assert!(matches!(
-            quick.get(&server.url, &[]),
-            Err(Error::Transport(_))
-        ));
+        assert!(matches!(quick.get(&server.url, &[]), Err(Error::TimedOut)));
         assert!(start.elapsed() < Duration::from_secs(5));
         drop(gave_up);
         // Redirects count towards the time a request may take.
         let e = Client::new(Duration::ZERO).get(&server.url, &[]);
         assert_eq!(e.unwrap_err().to_string(), "timed out");
+    }
+
+    /// Such as a Deluge daemon's own port in place of its Web UI's.
+    #[test]
+    fn a_server_that_speaks_something_else() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let _ = stream.read(&mut [0; 1024]).unwrap();
+            stream.write_all(b"220 ready\r\n\r\n").unwrap();
+        });
+        let e = client().get(&url, &[]).unwrap_err();
+        assert!(e.to_string().starts_with("protocol: "), "{e}");
+        server.join().unwrap();
     }
 
     #[test]

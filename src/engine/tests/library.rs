@@ -207,7 +207,7 @@ fn uses_whatever_is_connected() {
     // The web GUI builds an engine on a fresh install to render the empty dashboard.
     let engine = setup.engine();
     assert!(engine.radarr.is_none() && engine.sonarr.is_none() && engine.lidarr.is_none());
-    assert!(engine.qbit.is_none() && engine.jellyfin.is_none());
+    assert!(engine.downloaders.is_empty() && engine.jellyfin.is_none());
     assert!(engine.cutoffs.get().radarr_unmet_ids.contains(&5));
 
     for app in ["radarr", "sonarr", "lidarr", "jellyfin"] {
@@ -221,7 +221,7 @@ fn uses_whatever_is_connected() {
     setup.connections.set("qbittorrent", bare.clone()).unwrap();
     let engine = setup.engine();
     assert!(engine.radarr.is_some() && engine.sonarr.is_some() && engine.lidarr.is_some());
-    assert!(engine.qbit.is_some() && engine.jellyfin.is_some());
+    assert!(engine.downloader().is_some() && engine.jellyfin.is_some());
 
     // Saved, but switched off.
     let off = Connection {

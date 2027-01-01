@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 use tempfile::TempDir;
 
 use super::*;
+use crate::qbit;
 use crate::testserver::{Reply, Server};
 
 /// A tier path to scan, and somewhere to keep the results.
@@ -177,7 +178,7 @@ impl FakeQbit {
 
 fn sources_at(url: &str) -> Sources {
     Sources {
-        qbit: Some(Arc::new(qbit::Client::new(url, qbit::Auth::default()))),
+        downloaders: vec![Arc::new(qbit::Client::new(url, qbit::Auth::default()))],
         ..Sources::default()
     }
 }
@@ -209,7 +210,7 @@ fn prunes_known_items_and_finds_orphans() {
         sonarr: Some(Arc::new(SonarrClient::new(&sonarr.url, "key"))),
         lidarr: Some(Arc::new(LidarrClient::new(&lidarr.url, "key"))),
         jellyfin: Some(Arc::new(jellyfin::Client::new(&jellyfin.url, "key"))),
-        qbit: None,
+        ..Sources::default()
     };
     f.finds(
         &sources,
@@ -324,14 +325,14 @@ fn an_unreachable_service_fails_the_scan() {
     f.fails(
         &sources_at(url),
         f.downloads(),
-        "fetching qbittorrent downloads: ",
+        "fetching qBittorrent's downloads: ",
     );
 
     // A loose-layout download whose files can't be listed can't be told apart from the
     // orphans around it, so the scan fails rather than guess.
     let qbit = FakeQbit::new(&[(f.at(""), f.at(""))]);
     qbit.downloads.lock().unwrap()[0].files = Some(&[]);
-    let want = r#"fetching the files of qbittorrent download "Download": "#;
+    let want = r#"fetching qBittorrent's downloads: fetching the files of "Download": "#;
     f.fails(&qbit.sources(), f.downloads(), want);
 }
 

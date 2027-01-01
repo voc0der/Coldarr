@@ -87,8 +87,8 @@ impl Server {
         self.engine().map_err(|err| Halt::Failed(failed, err))
     }
 
-    /// Checks what a run waits for: moves running inside Radarr/Sonarr or qBittorrent
-    /// themselves, which survive Coldarr restarts and drain on their own. The run itself
+    /// Checks what a run waits for: moves running inside Radarr/Sonarr or the
+    /// download client themselves, which survive Coldarr restarts and drain on their own. The run itself
     /// would refuse to start too, but building a plan from mid-move disk numbers is best not
     /// even begun.
     pub(super) fn wait_for_moves(&self, engine: &Engine) -> Result<(), Halt> {
@@ -282,7 +282,7 @@ impl Server {
             .candidates
             .iter()
             .partition(|candidate| candidate.is_downloads());
-        if engine.qbit.is_none() {
+        if engine.downloader().is_none() {
             let body = format!(
                 "{} folder(s) found with no matching service record",
                 bold(n, library.len())
@@ -328,7 +328,8 @@ pub(super) fn orphan_sources(engine: &Engine) -> orphans::Sources {
         sonarr: engine.sonarr.clone(),
         lidarr: engine.lidarr.clone(),
         jellyfin: engine.jellyfin.clone(),
-        qbit: engine.qbit.clone(),
+        downloaders: engine.downloaders.clone(),
+        client: engine.config.torrents.client,
     }
 }
 
