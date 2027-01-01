@@ -45,6 +45,11 @@ services:
       # container) overrides this if both are set.
       # COLDARR_PASSWORD: ${COLDARR_PASSWORD}
       # COLDARR_PASSWORD_FILE: /run/secrets/coldarr_password
+      # Optional - let in whoever your reverse proxy (Authelia, Authentik...)
+      # names in this header. Needs COLDARR_TRUSTED_REVERSE_PROXIES_CIDR
+      # above to list the proxy's own address and nothing else. Read "Signing
+      # in through a reverse proxy" in the docs first.
+      # COLDARR_AUTH_PROXY_HEADER: Remote-User
       # Optional - OIDC auth. These env vars override GUI-saved auth values.
       # COLDARR_OIDC_ENABLED: "true"
       # COLDARR_OIDC_ISSUER_URL: https://auth.example.com

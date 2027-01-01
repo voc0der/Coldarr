@@ -76,6 +76,11 @@ container.
     `COLDARR_PASSWORD` if both are set) - point this at a Docker secret or
     any file you bind-mount into the container.
 
+`COLDARR_AUTH_PROXY_HEADER`
+:   Lets a reverse proxy that already signs users in do so for Coldarr too. Set it
+    to the header the proxy names the user in, such as `Remote-User`. Off unless
+    set - see [Signing in through a reverse proxy](#signing-in-through-a-reverse-proxy).
+
 `COLDARR_OIDC_ENABLED` / `COLDARR_OIDC_ISSUER_URL` / `COLDARR_OIDC_CLIENT_ID` / `COLDARR_OIDC_CLIENT_SECRET`
 :   OIDC auth overrides. When any are set, env values win over GUI-saved
     values. Set `COLDARR_OIDC_ENABLED=false` to disable OIDC entirely for
@@ -100,6 +105,41 @@ container.
 :   Set to `true` for providers whose client registration uses
     `token_endpoint_auth_method: client_secret_post` (common with Authelia).
     The GUI exposes this as a checkbox under **Settings > Auth**.
+
+#### Signing in through a reverse proxy
+
+With Authelia, Authentik, oauth2-proxy or similar in front of Coldarr, whoever the
+proxy has signed in can go straight in, without the password or OIDC:
+
+```yaml
+environment:
+  COLDARR_AUTH_PROXY_HEADER: Remote-User
+  COLDARR_TRUSTED_REVERSE_PROXIES_CIDR: 172.18.0.5/32   # the proxy's own address
+```
+
+| Proxy | Header |
+| --- | --- |
+| Authelia | `Remote-User` |
+| Authentik | `X-authentik-username` |
+| oauth2-proxy | `X-Forwarded-User` |
+
+Everyone the proxy names gets full access: Coldarr has no roles, and doesn't check
+the name or any groups. Use the proxy's rules to limit who can reach it. Requests
+without the header still get Coldarr's own sign-in page.
+
+!!! warning "Anyone who can send the header from a trusted address is signed in"
+
+    - List only the proxy's own address in `COLDARR_TRUSTED_REVERSE_PROXIES_CIDR`,
+      not its whole network: every other container there could sign itself in.
+      Coldarr doesn't start if the list is empty or covers every address.
+    - Don't publish Coldarr's port. Docker can make a connection to a published port
+      look like it came from the Docker network's gateway.
+    - Have the proxy replace or remove the header on every request it passes on,
+      including for paths it lets through without signing in. Coldarr ignores the
+      header when it's there twice.
+
+If you still get the sign-in page, look for `auth: ignoring the remote-user header`
+in the log: it gives the address the header came from, which isn't in the list.
 
 ### Connections
 

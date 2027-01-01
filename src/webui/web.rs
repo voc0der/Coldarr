@@ -24,6 +24,8 @@ pub struct Request {
     pub https: bool,
     /// The client's address: a trusted proxy's word for it, behind one.
     pub client: Option<IpAddr>,
+    /// Who a trusted proxy says it signed in, if Coldarr is set up to go by that.
+    pub user: Option<String>,
     /// What the route's `{}` stood for.
     pub param: String,
 }

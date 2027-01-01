@@ -101,6 +101,13 @@ fn what_keeps_it_from_listening_is_said() {
         ),
         (
             ListenOptions {
+                user_header: "Remote-User".into(),
+                ..local()
+            },
+            "needs the reverse proxy's address in COLDARR_TRUSTED_REVERSE_PROXIES_CIDR",
+        ),
+        (
+            ListenOptions {
                 addr: "8478".into(),
                 ..local()
             },
@@ -238,6 +245,48 @@ fn only_trusted_proxies_are_believed() {
             believed,
             "{trusted}: {response}"
         );
+    }
+}
+
+/// Who sent the header goes by the connection's own address, whatever its other headers say.
+#[test]
+fn only_a_trusted_proxy_can_sign_a_user_in() {
+    let site = start();
+    let get = |trusted: &str, header: &str, sent: &str| {
+        let options = ListenOptions {
+            trusted_proxies: trusted.into(),
+            user_header: header.into(),
+            ..local()
+        };
+        let request = format!(
+            "GET /settings/auth HTTP/1.1\r\nHost: coldarr.test\r\nConnection: close\r\n{sent}\r\n"
+        );
+        exchange(serve(&site, &options), &request)
+    };
+    let (trusted, alice) = ("127.0.0.1/32", "remote-user: alice\r\n");
+    let page = get(trusted, "Remote-User", alice);
+    assert_has(
+        &page,
+        &["200 OK", "signed you in as <strong>alice</strong>"],
+    );
+    let passed_on = format!("{alice}X-Forwarded-For: 203.0.113.7\r\n");
+    assert_has(&get(trusted, "Remote-User", &passed_on), &["200 OK"]);
+
+    let posing = format!("{alice}X-Forwarded-For: 10.0.0.2\r\nForwarded: for=10.0.0.2\r\n");
+    let twice = format!("{alice}Remote-User: admin\r\n");
+    for (trusted, header, sent) in [
+        (trusted, "Remote-User", ""),
+        (trusted, "Remote-User", "Remote-User:\r\n"),
+        (trusted, "Remote-User", &*twice),
+        (trusted, "X-Auth-User", alice),
+        (trusted, "", alice),
+        ("", "", alice),
+        ("10.0.0.0/8", "Remote-User", alice),
+        ("10.0.0.0/8", "Remote-User", &*posing),
+    ] {
+        let response = get(trusted, header, sent);
+        let to_login = ["302 Found", "location: /login?"];
+        assert_has(&response, &to_login);
     }
 }
 
