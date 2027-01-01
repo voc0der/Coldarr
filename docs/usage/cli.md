@@ -63,8 +63,8 @@ interface's Downloads page and the scheduler.
 All commands take `--config path/to/coldarr.yaml` (or `-c`; default
 `./coldarr.yaml`, overridable via the `COLDARR_CONFIG` env var).
 
-`serve` also takes `--listen`, `--tls-cert-file`, `--tls-key-file`, and
-`--trusted-reverse-proxies-cidr`, each defaulting to its
+`serve` also takes `--listen`, `--tls-cert-file`, `--tls-key-file`,
+`--trusted-reverse-proxies-cidr`, and `--auth-proxy-header`, each defaulting to its
 [environment variable](../configuration/docker.md#web-server).
 
 ## Running the CLI in Docker

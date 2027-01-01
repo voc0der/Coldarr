@@ -51,6 +51,9 @@ pub struct ListenOptions {
     pub tls_key_file: String,
     /// The CIDRs of reverse proxies whose forwarded headers to believe, comma-separated.
     pub trusted_proxies: String,
+    /// The header in which those proxies name the user they signed in, for that to count as
+    /// signed in to Coldarr. Blank for it not to.
+    pub user_header: String,
 }
 
 /// A socket that's open and ready for a [`Server`] to answer.
@@ -71,6 +74,7 @@ impl Listener {
             "both TLS certificate and key files are required when serving HTTPS"
         );
         let proxies = Proxies::parse(&options.trusted_proxies)?;
+        let proxies = proxies.with_user_header(&options.user_header)?;
         let tls = if cert.is_empty() {
             None
         } else {
@@ -93,6 +97,10 @@ impl Listener {
             // Which proxies are trusted is a setting, not a secret.
             // codeql[rust/cleartext-logging]
             logf!("coldarr web GUI trusting forwarded headers from {trusted}");
+            let header = options.user_header.trim();
+            if !header.is_empty() {
+                logf!("coldarr web GUI signing in whoever those proxies name in {header}");
+            }
         }
         let https = if tls.is_some() { "with HTTPS " } else { "" };
         logf!("coldarr web GUI listening {https}on {}", options.addr);
@@ -305,6 +313,7 @@ impl Connection {
             body: body.to_bytes().into(),
             https: self.https,
             client: Some(self.peer),
+            user: None,
             param: String::new(),
         })
     }

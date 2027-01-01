@@ -1,10 +1,13 @@
 //! Which reverse proxies are trusted to say who a request is from and how it came.
 
 use std::net::{IpAddr, SocketAddr};
+use std::sync::atomic::{AtomicBool, Ordering};
 
-use anyhow::{Context as _, bail};
+use anyhow::{Context as _, bail, ensure};
+use hyper::header::HeaderName;
 
 use super::web::Request;
+use crate::logf;
 
 /// A block of addresses, like 10.0.0.0/8.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -40,8 +43,15 @@ impl Cidr {
 }
 
 /// The reverse proxies whose forwarded headers are believed. The default trusts none.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Proxies(Vec<Cidr>);
+#[derive(Debug, Default)]
+pub struct Proxies {
+    trusted: Vec<Cidr>,
+    /// The header they name the user they signed in with, if that's enough to be signed in
+    /// to Coldarr.
+    user_header: Option<HeaderName>,
+    /// Set once that header has been reported as coming from anyone else.
+    reported: AtomicBool,
+}
 
 impl Proxies {
     /// Reads a comma-separated list of CIDRs. An empty one trusts nobody.
@@ -60,23 +70,50 @@ impl Proxies {
         if blocks.is_empty() && !list.is_empty() {
             bail!("trusted reverse proxy CIDRs must include at least one CIDR");
         }
-        Ok(Proxies(blocks))
+        Ok(Proxies {
+            trusted: blocks,
+            ..Proxies::default()
+        })
+    }
+
+    /// Lets the proxies sign users in, by naming them in `header`. Coldarr can't tell a
+    /// proxy's header from one anybody else sends, other than by the address it comes from,
+    /// so without addresses to go by this is refused. A blank `header` changes nothing.
+    pub fn with_user_header(mut self, header: &str) -> anyhow::Result<Proxies> {
+        let header = header.trim();
+        if header.is_empty() {
+            return Ok(self);
+        }
+        let name = HeaderName::from_bytes(header.as_bytes());
+        let name = name.with_context(|| format!("auth proxy header {header:?}"))?;
+        ensure!(
+            !self.is_empty(),
+            "signing in with the {header} header needs the reverse proxy's address in COLDARR_TRUSTED_REVERSE_PROXIES_CIDR, or anyone could send it"
+        );
+        ensure!(
+            self.trusted.iter().all(|block| block.bits > 0),
+            "signing in with the {header} header needs COLDARR_TRUSTED_REVERSE_PROXIES_CIDR to list only the reverse proxy: it covers every address, so anyone could send it"
+        );
+        self.user_header = Some(name);
+        Ok(self)
     }
 
     pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
+        self.trusted.is_empty()
     }
 
     fn trust(&self, addr: IpAddr) -> bool {
-        self.0.iter().any(|block| block.contains(addr))
+        self.trusted.iter().any(|block| block.contains(addr))
     }
 
-    /// Takes a trusted proxy's word for the request's scheme, host and client. Nothing
-    /// else reads those headers, so from anyone else they mean nothing.
+    /// Takes a trusted proxy's word for the request's user, scheme, host and client.
+    /// Nothing else reads those headers, so from anyone else they mean nothing.
     pub fn apply(&self, request: &mut Request) {
         if !request.client.is_some_and(|addr| self.trust(addr)) {
+            self.report_stranger(request);
             return;
         }
+        request.user = self.user(request);
         let forwarded = Forwarded::read(request);
         if let Some(https) = forwarded.https {
             request.https |= https;
@@ -88,6 +125,30 @@ impl Proxies {
         // sign-ins - counts each one behind the proxy separately.
         if let Some(client) = self.forwarded_client(request) {
             request.client = Some(client);
+        }
+    }
+
+    /// The user a trusted proxy signed in. A proxy that adds its header to one the browser
+    /// sent, rather than replacing it, leaves two: there's no telling them apart, so neither
+    /// counts.
+    fn user(&self, request: &Request) -> Option<String> {
+        let mut users = request.headers.get_all(self.user_header.as_ref()?).iter();
+        let user = users.next().filter(|_| users.next().is_none())?;
+        let user = String::from_utf8_lossy(user.as_bytes()).trim().to_string();
+        Some(user).filter(|user| !user.is_empty())
+    }
+
+    /// Logs the address the user's header came from when it isn't a trusted proxy's: most
+    /// likely it's the proxy's, and needs to be listed. Anyone can send the header, so it's
+    /// only logged once.
+    fn report_stranger(&self, request: &Request) {
+        if let (Some(header), Some(addr)) = (&self.user_header, request.client)
+            && request.headers.contains_key(header)
+            && !self.reported.swap(true, Ordering::Relaxed)
+        {
+            logf!(
+                "auth: ignoring the {header} header from {addr}, which isn't in COLDARR_TRUSTED_REVERSE_PROXIES_CIDR (only logged once)"
+            );
         }
     }
 
@@ -196,10 +257,11 @@ fn clean_host(host: &str) -> Option<String> {
 mod tests {
     use std::net::{Ipv4Addr, Ipv6Addr};
 
-    use hyper::header::{HeaderName, HeaderValue};
+    use hyper::header::HeaderValue;
     use proptest::prelude::*;
 
     use super::*;
+    use crate::logging::capture;
 
     /// A request from 10.0.0.2, as Coldarr sees it with 10.0.0.0/8 and fd00::/8 trusted.
     fn seen(headers: &[(&'static str, &str)]) -> Request {
@@ -216,9 +278,10 @@ mod tests {
             let name = HeaderName::from_static(name);
             request
                 .headers
-                .append(name, HeaderValue::from_str(value).unwrap());
+                .append(name, HeaderValue::from_bytes(value.as_bytes()).unwrap());
         }
         let proxies = Proxies::parse("10.0.0.0/8, fd00::/8").unwrap();
+        let proxies = proxies.with_user_header("Remote-User").unwrap();
         proxies.apply(&mut request);
         request
     }
@@ -303,15 +366,85 @@ mod tests {
     }
 
     #[test]
+    fn a_trusted_proxy_names_the_user() {
+        let user = |values: &[&str]| {
+            let headers: Vec<_> = values.iter().map(|value| ("remote-user", *value)).collect();
+            seen(&headers).user
+        };
+        assert_eq!(user(&[" alice "]).as_deref(), Some("alice"));
+        assert_eq!(user(&["Zoë"]).as_deref(), Some("Zoë"));
+        for nobody in [&[][..], &[""], &["  "], &["admin", "alice"], &["", "alice"]] {
+            assert_eq!(user(nobody), None, "{nobody:?}");
+        }
+        // Only the header that was asked for.
+        assert_eq!(seen(&[("x-forwarded-user", "alice")]).user, None);
+        let plain = Proxies::parse("10.0.0.0/8").unwrap();
+        let mut request = seen(&[("remote-user", "alice")]);
+        request.user = None;
+        plain.with_user_header(" ").unwrap().apply(&mut request);
+        assert_eq!(request.user, None);
+    }
+
+    #[test]
+    fn naming_users_takes_a_proxy_to_trust() {
+        for (list, header, want) in [
+            ("", "Remote-User", "or anyone could send it"),
+            (
+                "10.0.0.2/32, 0.0.0.0/0",
+                "Remote-User",
+                "covers every address",
+            ),
+            ("::/0", "Remote-User", "covers every address"),
+            (
+                "10.0.0.2/32",
+                "Remote User",
+                r#"auth proxy header "Remote User""#,
+            ),
+        ] {
+            let proxies = Proxies::parse(list).unwrap();
+            let err = format!("{:#}", proxies.with_user_header(header).unwrap_err());
+            assert!(err.contains(want), "{list} {header}: {err}");
+        }
+    }
+
+    /// The likeliest mistake is a proxy that isn't listed, and the log says which address is
+    /// missing - without letting a stranger fill it.
+    #[test]
+    fn a_stranger_naming_a_user_is_logged_once() {
+        let proxies = Proxies::parse("10.0.0.0/8").unwrap();
+        let proxies = proxies.with_user_header("X-Auth-User").unwrap();
+        let ask = |peer: &str, header: &'static str| {
+            let mut request = Request {
+                client: Some(peer.parse().unwrap()),
+                ..Request::default()
+            };
+            request
+                .headers
+                .insert(header, HeaderValue::from_static("admin"));
+            proxies.apply(&mut request);
+            assert_eq!(request.user, None);
+        };
+        ask("192.0.2.50", "x-other");
+        ask("192.0.2.51", "x-auth-user");
+        ask("192.0.2.52", "x-auth-user");
+        let logged = |addr: &str| {
+            capture::contains(&format!("ignoring the x-auth-user header from {addr},"))
+        };
+        assert!(logged("192.0.2.51"));
+        assert!(!logged("192.0.2.50") && !logged("192.0.2.52"));
+    }
+
+    #[test]
     fn nobody_else_is_believed() {
         let headers = [
+            ("remote-user", "admin"),
             ("x-forwarded-proto", "https"),
             ("x-forwarded-host", "evil.example"),
             ("x-forwarded-for", "1.2.3.4"),
             ("forwarded", "proto=https;host=evil.example"),
         ];
         let request = seen_from("192.168.1.5", &headers);
-        assert!(!request.https);
+        assert!(!request.https && request.user.is_none());
         assert_eq!(request.host, "coldarr:8478");
         assert_eq!(request.client.unwrap().to_string(), "192.168.1.5");
     }
@@ -364,15 +497,17 @@ mod tests {
             proto in "(https?|[ -~]{0,8})",
             host in "[ -~]{0,16}",
             forwarded in "(for=127\\.0\\.0\\.1;)?proto=https;host=[ -~]{0,16}",
+            user in "[ -~]{0,16}",
         ) {
             let request = seen_from("198.51.100.1", &[
+                ("remote-user", &user),
                 ("x-forwarded-proto", &proto),
                 ("x-forwarded-host", &host),
                 ("x-forwarded-for", "10.0.0.1"),
                 ("x-forwarded-ssl", "on"),
                 ("forwarded", &forwarded),
             ]);
-            prop_assert!(!request.https);
+            prop_assert!(!request.https && request.user.is_none());
             prop_assert_eq!(request.host, "coldarr:8478");
             prop_assert_eq!(request.client, Some("198.51.100.1".parse().unwrap()));
         }

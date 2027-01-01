@@ -11,7 +11,9 @@ reachable unauthenticated: without OIDC configured, it falls back to a single
 shared password instead - see [Docker](../configuration/docker.md#sign-in)
 for how that password is set (`COLDARR_PASSWORD`/`COLDARR_PASSWORD_FILE`), or
 configure real identity-provider-backed login and group-based access via
-**Settings > Auth** (or `COLDARR_OIDC_*` env vars).
+**Settings > Auth** (or `COLDARR_OIDC_*` env vars). Behind a reverse proxy that
+already signs users in, such as Authelia, Coldarr can
+[go by that instead](../configuration/docker.md#signing-in-through-a-reverse-proxy).
 
 ## Pages
 

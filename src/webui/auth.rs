@@ -1,5 +1,6 @@
 //! Who may use the web GUI: a session per signed-in browser, handed out for the password,
-//! or for a sign-in with an OpenID Connect provider.
+//! or for a sign-in with an OpenID Connect provider. A user a trusted reverse proxy signed
+//! in needs no session: the proxy vouches for each request.
 
 use std::collections::HashMap;
 use std::fs;
@@ -90,6 +91,9 @@ impl Auth {
     }
 
     fn signed_in(&self, request: &Request) -> bool {
+        if request.user.is_some() {
+            return true;
+        }
         let Some(id) = request.cookie(&cookie_name(request, SESSION_COOKIE)) else {
             return false;
         };
@@ -202,6 +206,10 @@ enum SignIn<'a> {
 impl Server {
     /// The answer to a request for a page that needs a session it doesn't have.
     pub(super) fn turn_away(&self, request: &Request) -> Option<Response> {
+        // Whether OIDC is set up right makes no difference to someone who isn't using it.
+        if request.user.is_some() {
+            return None;
+        }
         let settings = self.oidc_settings();
         if settings.oidc.enabled
             && let Err(err) = settings.validate()

@@ -791,6 +791,7 @@ fn serve_says_why_it_cant() {
         .fails("both TLS certificate and key files");
     serve(&["--trusted-reverse-proxies-cidr", "10.0.0.0/33"])
         .fails("parsing trusted reverse proxy CIDR");
+    serve(&["--auth-proxy-header", "Remote-User"]).fails("or anyone could send it");
     fs::write(dir.path().join("coldarr-linkcache.json"), "{").unwrap();
     serve(&[]).fails("parsing link cache");
     fs::write(&fresh, "tiers: [unclosed").unwrap();

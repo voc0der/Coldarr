@@ -923,6 +923,46 @@ fn auto_login_starts_from_the_login_page() {
     assert_lacks(&site.page("/login?signed_out=1"), &auto);
 }
 
+/// The proxy vouches for each request, so there's no session to keep or to end.
+#[test]
+fn a_user_the_proxy_signed_in_needs_no_session() {
+    let named = |target: &str| Request {
+        target: target.into(),
+        user: Some("<alice>".into()),
+        ..Request::default()
+    };
+    env::testing::set("COLDARR_PASSWORD", "pw");
+    let site = Setup::new().start().unwrap();
+    let page = text(&site.send(named("/settings/auth")));
+    assert_has(
+        &page,
+        &["signed you in as <strong>&#60;alice&#62;</strong>"],
+    );
+    assert_lacks(&page, &["/auth/logout"]);
+    let login = site.send(named("/login?return_to=/plan"));
+    assert_eq!(location(&login), "/plan");
+    assert!(site.cookies.borrow().is_empty());
+
+    // Another site's form is refused all the same, and so is anyone the proxy didn't name.
+    let mut forged = named("/settings/auth");
+    forged.method = Method::POST;
+    let from = HeaderValue::from_static("cross-site");
+    forged.headers.insert("sec-fetch-site", from);
+    assert_eq!(site.send(forged).status, StatusCode::FORBIDDEN);
+    assert!(location(&site.get("/settings/auth")).starts_with("/login"));
+    assert_has(&site.page("/login"), &[r#"type="password""#]);
+
+    // OIDC still waiting to be set up is no reason to keep them out.
+    let site = Issuer::new().site();
+    site.server.connections.delete(SECRET_APP).unwrap();
+    let status = |request| site.send(request).status;
+    assert_eq!(status(named("/settings/auth")), StatusCode::OK);
+    assert_eq!(
+        site.get("/settings/auth").status,
+        StatusCode::SERVICE_UNAVAILABLE
+    );
+}
+
 #[test]
 fn a_provider_that_isnt_set_up_right_lets_nobody_in() {
     let issuer = Issuer::new();

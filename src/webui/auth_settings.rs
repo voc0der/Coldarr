@@ -14,6 +14,8 @@ struct AuthPage {
     oidc: OidcAuthConfig,
     client_secret_set: bool,
     locked: bool,
+    /// Who the reverse proxy signed in. Only it can sign them out.
+    user: Option<String>,
 }
 
 impl AuthPage {
@@ -23,17 +25,18 @@ impl AuthPage {
 }
 
 impl Server {
-    pub(super) fn auth_page(&self) -> Response {
-        self.show_auth(self.oidc_settings(), None)
+    pub(super) fn auth_page(&self, request: &Request) -> Response {
+        self.show_auth(request, self.oidc_settings(), None)
     }
 
-    fn show_auth(&self, settings: Settings, outcome: Outcome) -> Response {
+    fn show_auth(&self, request: &Request, settings: Settings, outcome: Outcome) -> Response {
         Response::page(&AuthPage {
             nav: self.nav(),
             outcome,
             client_secret_set: !settings.client_secret.is_empty(),
             locked: settings.env_locked,
             oidc: settings.oidc,
+            user: request.user.clone(),
         })
     }
 
@@ -43,7 +46,7 @@ impl Server {
             let err = anyhow::anyhow!(
                 "OIDC auth is currently set through environment variables and cannot be edited here."
             );
-            return self.show_auth(current, Some(Err(err)));
+            return self.show_auth(request, current, Some(Err(err)));
         }
 
         let or = |name: &str, default: &str| {
@@ -79,20 +82,20 @@ impl Server {
                 let err = anyhow::anyhow!(
                     "Enter the client secret again for this issuer: a saved secret is only sent to the issuer it was saved for."
                 );
-                return self.show_auth(submitted, Some(Err(err)));
+                return self.show_auth(request, submitted, Some(Err(err)));
             }
             submitted.client_secret = stored;
         }
         if submitted.oidc.enabled
             && let Err(err) = submitted.validate()
         {
-            return self.show_auth(submitted, Some(Err(err)));
+            return self.show_auth(request, submitted, Some(Err(err)));
         }
 
         let saved = self
             .store_auth(submitted)
             .map(|()| "OIDC auth settings saved.".to_string());
-        self.show_auth(self.oidc_settings(), Some(saved))
+        self.show_auth(request, self.oidc_settings(), Some(saved))
     }
 
     fn store_auth(&self, settings: Settings) -> anyhow::Result<()> {

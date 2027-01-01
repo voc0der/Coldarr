@@ -165,7 +165,7 @@ fuzz run keeps going for as long as it's told to.
 | Test | Property |
 | --- | --- |
 | `signing_in_never_leaves_the_site` | A post-login redirect stays on the site, as a browser reads the `Location` header |
-| `an_untrusted_client_changes_nothing` | Forwarding headers from a peer that isn't a trusted proxy change none of the request's host, scheme or client address |
+| `an_untrusted_client_changes_nothing` | Forwarding headers from a peer that isn't a trusted proxy change none of the request's host, scheme, client address or signed-in user |
 | `a_client_cant_pass_for_another` | Whatever `X-Forwarded-For` a client sends, its address is the one the trusted proxies appended, never one it wrote |
 | `a_block_is_the_addresses_that_start_alike` | A trusted-proxy block with too many bits is refused, and one that is accepted trusts a peer exactly when that many of its leading bits match |
 | `encrypted_connections_are_authenticated` | A saved connection reads back unchanged, and changing any bit of its nonce, ciphertext or key stops it decrypting |
