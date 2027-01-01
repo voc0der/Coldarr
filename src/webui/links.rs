@@ -3,6 +3,7 @@ use std::sync::Arc;
 use url::Url;
 
 use super::Server;
+use crate::config::MediaServer;
 use crate::http::escape_segment;
 use crate::linkcache;
 use crate::model::ArrApp;
@@ -21,13 +22,14 @@ pub(super) struct Link {
 pub(super) struct Links {
     radarr: Option<String>,
     sonarr: Option<String>,
-    jellyfin: Option<String>,
+    media: Option<String>,
+    media_server: MediaServer,
     pub cache: Arc<linkcache::Snapshot>,
 }
 
 impl Links {
-    /// Links for one item: to the app that manages it, by its title slug, and to Jellyfin,
-    /// if it's known to have an item at `path`. Whatever isn't known is left out.
+    /// Links for one item: to the app that manages it, by its title slug, and to the
+    /// media server, if it's known to have an item at `path`. Whatever isn't known is left out.
     pub fn of(&self, app: ArrApp, title_slug: &str, path: &str) -> Vec<Link> {
         let mut links = Vec::new();
         let (base, section) = match app {
@@ -43,17 +45,27 @@ impl Links {
                 url,
             });
         }
-        if let Some(base) = &self.jellyfin
-            && let Some(id) = self.cache.jellyfin_path_to_id.get(&paths::clean(path))
+        // IDs cached from one media server mean nothing to another.
+        if let Some(base) = &self.media
+            && self.cache.media_server == self.media_server
+            && let Some(id) = self.cache.media_id_by_path.get(&paths::clean(path))
         {
-            let mut url = format!("{base}/web/index.html#/details?id={}", escape_segment(id));
-            let server = &self.cache.jellyfin_server_id;
-            if !server.is_empty() {
-                url.push_str("&serverId=");
-                url.push_str(&escape_segment(server));
-            }
+            let server = escape_segment(&self.cache.media_server_id);
+            let url = match self.media_server {
+                MediaServer::Jellyfin if server.is_empty() => {
+                    format!("{base}/web/index.html#/details?id={}", escape_segment(id))
+                }
+                MediaServer::Jellyfin => format!(
+                    "{base}/web/index.html#/details?id={}&serverId={server}",
+                    escape_segment(id)
+                ),
+                MediaServer::Plex => format!(
+                    "{base}/web/index.html#!/server/{server}/details?key={}",
+                    escape_segment(&format!("/library/metadata/{id}"))
+                ),
+            };
             links.push(Link {
-                app: "jellyfin",
+                app: self.media_server.app(),
                 url,
             });
         }
@@ -76,10 +88,12 @@ impl Server {
             let web = Url::parse(&url).is_ok_and(|url| matches!(url.scheme(), "http" | "https"));
             (set && web).then(|| url.trim_end_matches('/').to_string())
         };
+        let media_server = self.config().media_server;
         Links {
             radarr: base("radarr"),
             sonarr: base("sonarr"),
-            jellyfin: base("jellyfin"),
+            media: base(media_server.app()),
+            media_server,
             cache: self.link_cache.get(),
         }
     }
@@ -90,27 +104,47 @@ mod tests {
     use super::*;
 
     #[test]
-    fn jellyfins_links_name_its_server_if_its_known() {
-        for (server, want) in [
-            ("", "http://jf/web/index.html#/details?id=a%2F1"),
+    fn media_server_links_name_the_server() {
+        let (jellyfin, plex) = (MediaServer::Jellyfin, MediaServer::Plex);
+        for (cached, used, server, want) in [
             (
-                "srv",
-                "http://jf/web/index.html#/details?id=a%2F1&serverId=srv",
+                jellyfin,
+                jellyfin,
+                "",
+                Some("http://tv/web/index.html#/details?id=a%2F1"),
             ),
+            (
+                jellyfin,
+                jellyfin,
+                "srv",
+                Some("http://tv/web/index.html#/details?id=a%2F1&serverId=srv"),
+            ),
+            (
+                plex,
+                plex,
+                "srv",
+                Some(
+                    "http://tv/web/index.html#!/server/srv/details?key=%2Flibrary%2Fmetadata%2Fa%2F1",
+                ),
+            ),
+            // Since another server was picked, its IDs haven't been looked up.
+            (jellyfin, plex, "srv", None),
         ] {
             let links = Links {
                 radarr: None,
                 sonarr: None,
-                jellyfin: Some("http://jf".into()),
+                media: Some("http://tv".into()),
+                media_server: used,
                 cache: Arc::new(linkcache::Snapshot {
-                    jellyfin_path_to_id: [("/cold/A".to_string(), "a/1".to_string())].into(),
-                    jellyfin_server_id: server.into(),
+                    media_server: cached,
+                    media_id_by_path: [("/cold/A".to_string(), "a/1".to_string())].into(),
+                    media_server_id: server.into(),
                     ..linkcache::Snapshot::default()
                 }),
             };
             let found = links.of(ArrApp::Radarr, "a", "/cold/A/");
-            assert_eq!(found.len(), 1);
-            assert_eq!((found[0].app, found[0].url.as_str()), ("jellyfin", want));
+            let found = found.first().map(|link| (link.app, link.url.as_str()));
+            assert_eq!(found, want.map(|url| (used.app(), url)));
         }
     }
 }

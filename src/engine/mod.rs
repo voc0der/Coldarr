@@ -11,28 +11,26 @@ mod storage;
 mod tests;
 
 use std::sync::Arc;
-use std::time::Duration;
 
 use anyhow::Context as _;
 
 use crate::arrapi::{LidarrClient, RadarrClient, SonarrClient};
-use crate::config::{Config, DownloadClient};
+use crate::config::{Config, DownloadClient, MediaServer};
 use crate::conncheck;
 use crate::cutoffcache;
 use crate::downloader::Downloader;
 use crate::env;
 use crate::history::{self, DownloadLog};
 use crate::importcache;
-use crate::jellyfin;
+use crate::medialibrary::MediaLibrary;
 use crate::model::{TierDomain, tiers_in};
 use crate::mover;
 use crate::paths;
 use crate::secrets::{self, Source};
-use crate::time::parse_duration;
 use crate::trackercache;
 
 pub use downloads::DownloadsInventory;
-pub use followup::JellyfinFollowUp;
+pub use followup::FollowUp;
 pub use inventory::Inventory;
 pub use storage::{PathStatus, Storage, check_storage};
 
@@ -48,8 +46,10 @@ pub struct Engine {
     /// Every download client that's connected. Coldarr works with the one the settings name
     /// (see [`Engine::downloader`]); the others only tell it which files they're using.
     pub downloaders: Vec<Arc<dyn Downloader>>,
-    /// `None` when Jellyfin isn't configured, or is switched off.
-    pub jellyfin: Option<Arc<jellyfin::Client>>,
+    /// Every media server that's connected, and not switched off. Coldarr works with the one
+    /// the settings name (see [`Engine::media_library`]); the others only tell it which
+    /// folders they have items in.
+    pub media_libraries: Vec<Arc<dyn MediaLibrary>>,
     pub history: Arc<history::Store>,
     /// Which items have an unmet quality-profile cutoff (see [`cutoffcache`]) - read
     /// for every inventory, but never refreshed there. Refreshing means live-fetching
@@ -94,22 +94,13 @@ impl Engine {
                     conncheck::downloader(client.app(), &connection(client.app())?)
                 })
                 .collect(),
-            jellyfin: connection("jellyfin").filter(|c| c.enabled).map(|c| {
-                let mut client = jellyfin::Client::new(&c.url, &c.api_key);
-                // How long Jellyfin takes to surface a moved item depends on its own
-                // LibraryMonitorDelay and on how long re-validating a library root
-                // takes, neither of which Coldarr can see - so both bounds are
-                // overridable for libraries where the defaults don't fit.
-                override_duration(
-                    &mut client.resolve_poll_interval,
-                    "COLDARR_JELLYFIN_RESOLVE_INTERVAL",
-                );
-                override_duration(
-                    &mut client.resolve_timeout,
-                    "COLDARR_JELLYFIN_RESOLVE_TIMEOUT",
-                );
-                Arc::new(client)
-            }),
+            media_libraries: MediaServer::ALL
+                .into_iter()
+                .filter_map(|server| {
+                    let conn = connection(server.app()).filter(|c| c.enabled)?;
+                    conncheck::media_library(server.app(), &conn)
+                })
+                .collect(),
             history: Arc::new(history::Store::load(history)?),
             cutoffs: cutoffcache::Store::load(&beside("coldarr-cutoffcache.json"))?,
             imports: importcache::Store::load(&beside("coldarr-imports.json"))?,
@@ -137,11 +128,11 @@ impl Engine {
             check_storage: Some(Arc::new(move || check_storage(&config.tiers))),
             ..mover::Options::default()
         };
-        override_duration(
+        env::override_duration(
             &mut options.settle_check_interval,
             "COLDARR_SETTLE_CHECK_INTERVAL",
         );
-        override_duration(&mut options.settle_max_wait, "COLDARR_SETTLE_MAX_WAIT");
+        env::override_duration(&mut options.settle_max_wait, "COLDARR_SETTLE_MAX_WAIT");
         let checks = env::lookup("COLDARR_SETTLE_STABLE_CHECKS").and_then(|v| v.parse().ok());
         if let Some(checks) = checks.filter(|&n| n > 0) {
             options.settle_stable_checks = checks;
@@ -150,15 +141,21 @@ impl Engine {
     }
 
     /// What carries out library plans. `follow_up`, from
-    /// [`Engine::start_jellyfin_follow_up`], is handed each move as it lands; `None`
-    /// when Jellyfin isn't configured.
-    pub fn arr_mover(&self, follow_up: Option<&Arc<JellyfinFollowUp>>) -> mover::ArrMover {
+    /// [`Engine::start_follow_up`], is handed each move as it lands; `None` when no media
+    /// server is connected.
+    pub fn arr_mover(&self, follow_up: Option<&Arc<FollowUp>>) -> mover::ArrMover {
         mover::ArrMover {
             radarr: self.radarr.clone(),
             sonarr: self.sonarr.clone(),
             history: self.history.clone(),
             reporter: follow_up.map(|f| f.clone() as Arc<dyn mover::MoveReporter>),
         }
+    }
+
+    /// The media server Coldarr works with, if it's connected.
+    pub fn media_library(&self) -> Option<&Arc<dyn MediaLibrary>> {
+        let server = self.config.media_server;
+        self.media_libraries.iter().find(|l| l.server() == server)
     }
 
     /// The download client whose downloads Coldarr tiers, if it's connected.
@@ -222,14 +219,5 @@ impl Engine {
                 busy.join("; ")
             )
         }))
-    }
-}
-
-/// Replaces `value` with the duration in the environment variable `name`, if it holds a
-/// usable one.
-fn override_duration(value: &mut Duration, name: &str) {
-    let set = env::lookup(name).and_then(|v| parse_duration(&v));
-    if let Some(duration) = set.filter(|d| !d.is_zero()) {
-        *value = duration;
     }
 }

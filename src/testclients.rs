@@ -1,5 +1,5 @@
-//! Stand-ins for Deluge and Transmission, which answer the way the real ones do and really
-//! move and delete what they're asked to, so an apply runs for real.
+//! Stand-ins for Deluge, Transmission and Plex, which answer the way the real ones do. The
+//! download clients really move and delete what they're asked to, so an apply runs for real.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -9,6 +9,7 @@ use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde_json::{Value, json};
 
+use crate::paths;
 use crate::secrets::random_bytes;
 use crate::testserver::{Reply, Request, Server};
 use crate::time::{Time, days};
@@ -418,5 +419,145 @@ impl TransmissionState {
             }
         }
         Reply::json(&json!({ "result": "success", "arguments": answer }))
+    }
+}
+
+/// A Plex with a library of movies, one of shows, and one of music, which Coldarr has no
+/// business in. Like the real one, it only finds an item in another folder once it's told to
+/// scan that folder, and lists a show's folders nowhere but in the show's own details.
+pub struct Plex {
+    pub server: Server,
+    state: Arc<Mutex<PlexState>>,
+}
+
+#[derive(Default)]
+pub struct PlexState {
+    /// Each library's folders, by its ID: 1 has the movies, 2 the shows.
+    pub folders: BTreeMap<u32, Vec<String>>,
+    /// Each item's library and folder, by its ID.
+    pub items: BTreeMap<u32, (u32, String)>,
+    /// Each collection's library, name and items, as it lists them.
+    pub collections: Vec<(u32, &'static str, Vec<Value>)>,
+    /// The scans it was asked for: "1 /cold/Movie A", or "1" for the whole library.
+    pub scans: Vec<String>,
+    /// How many of the next scans it misses.
+    pub misses: usize,
+}
+
+impl Plex {
+    /// One with both libraries in each of `tiers`.
+    pub fn new(tiers: &[&str]) -> Plex {
+        let folders: Vec<String> = tiers.iter().map(|tier| (*tier).to_string()).collect();
+        let state = Arc::new(Mutex::new(PlexState {
+            folders: [(1, folders.clone()), (2, folders)].into(),
+            ..PlexState::default()
+        }));
+        let answering = state.clone();
+        let server = Server::new(move |request| {
+            if request.header("x-plex-token") != password() {
+                return Reply::status(401, "");
+            }
+            answering.lock().unwrap().answer(request)
+        });
+        Plex { server, state }
+    }
+
+    /// Adds a movie (library 1) or a show (library 2) in a folder of its own.
+    pub fn add(&self, id: u32, library: u32, folder: &str) {
+        self.state().items.insert(id, (library, folder.into()));
+    }
+
+    pub fn state(&self) -> MutexGuard<'_, PlexState> {
+        self.state.lock().unwrap()
+    }
+}
+
+impl PlexState {
+    /// An item as Plex lists it, or as its own details have it.
+    pub fn item(&self, id: u32, details: bool) -> Value {
+        let (library, folder) = &self.items[&id];
+        let mut item = json!({ "ratingKey": id.to_string(), "type": "show" });
+        if *library == 1 {
+            let file = format!("{folder}/{}.mkv", paths::base(folder));
+            item = json!({ "ratingKey": id.to_string(), "type": "movie",
+                "Media": [{ "Part": [{ "file": file }] }] });
+        } else if details {
+            item["Location"] = json!([{ "path": folder }]);
+        }
+        item
+    }
+
+    fn scan(&mut self, library: u32, folder: &str) {
+        self.scans.push(format!("{library} {folder}").trim().into());
+        if self.misses > 0 {
+            self.misses -= 1;
+            return;
+        }
+        let name = paths::base(folder);
+        for item in self.items.values_mut() {
+            if (item.0 == 2) == (library == 2) && paths::base(&item.1) == name {
+                *item = (library, folder.into());
+            }
+        }
+    }
+
+    fn answer(&mut self, request: &Request) -> Reply {
+        let holds = |items: Vec<Value>| {
+            Reply::json(&json!({ "MediaContainer": { "size": items.len(), "Metadata": items } }))
+        };
+        let path: Vec<&str> = request.path.split('/').skip(1).collect();
+        let number = |text: &str| text.parse::<u32>().unwrap();
+        match path[..] {
+            [""] => Reply::json(&json!({ "MediaContainer": {
+                "version": "1.43.6.11212", "machineIdentifier": "plex-1",
+            } })),
+            ["library", "sections"] => {
+                let library = |(id, folders): (&u32, &Vec<String>)| {
+                    let folders: Vec<Value> =
+                        folders.iter().map(|path| json!({ "path": path })).collect();
+                    json!({ "key": id.to_string(), "Location": folders,
+                        "type": if *id == 2 { "show" } else { "movie" } })
+                };
+                let mut libraries: Vec<Value> = self.folders.iter().map(library).collect();
+                libraries
+                    .push(json!({ "key": "9", "type": "artist", "Location": [{ "path": "/" }] }));
+                Reply::json(&json!({ "MediaContainer": { "Directory": libraries } }))
+            }
+            ["library", "sections", "all", "refresh"] => {
+                self.scans.push("all".into());
+                Reply::ok("")
+            }
+            ["library", "sections", id, "refresh"] => {
+                self.scan(number(id), &request.query("path"));
+                Reply::ok("")
+            }
+            ["library", "sections", id, "all"] => {
+                let listed = self.items.iter().filter(|(_, item)| item.0 == number(id));
+                holds(listed.map(|(id, _)| self.item(*id, false)).collect())
+            }
+            ["library", "sections", id, "collections"] => {
+                let all = self.collections.iter().enumerate();
+                let listed = all.filter(|(_, (library, ..))| *library == number(id));
+                holds(
+                    listed
+                        .map(|(i, (_, name, _))| json!({ "ratingKey": i.to_string(), "title": name }))
+                        .collect(),
+                )
+            }
+            ["library", "collections", id, "children"] => {
+                holds(self.collections[number(id) as usize].2.clone())
+            }
+            // ["library", "metadata", ids]
+            _ => {
+                let known = path[2].split(',').map(number);
+                let known = known.filter(|id| self.items.contains_key(id));
+                let items: Vec<Value> = known.map(|id| self.item(id, true)).collect();
+                if items.is_empty() {
+                    Reply::not_found()
+                } else {
+                    holds(items)
+                }
+            }
+        }
     }
 }

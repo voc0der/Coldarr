@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 
 use super::*;
+use crate::config::MediaServer;
 use crate::history::Record;
 use crate::model::{ArrApp, DEFAULT_HOT_MAX_USED_PERCENT, Key};
 use crate::scoring;
@@ -131,7 +132,7 @@ fn favorite(id: i64, title: &str, path: &str, size_gb: u64) -> ItemEval {
     let mut it = show(id, title, path, size_gb);
     it.item.monitored = true;
     it.item.has_file = true;
-    it.item.jellyfin_favorite = true;
+    it.item.favorite = Some(MediaServer::Jellyfin);
     it
 }
 
@@ -652,6 +653,21 @@ fn a_reclaim_ignores_cooldown_and_minimum_size() {
     assert_eq!(moves(&case.build()), [("Bonkers", "/cold1", "/hot")]);
 }
 
+/// What the plan says about a favorite is how its server marks one.
+#[test]
+fn a_reclaim_names_where_the_favorite_is_from() {
+    for (server, want) in [
+        (MediaServer::Jellyfin, "marked Favorite in Jellyfin - "),
+        (MediaServer::Plex, "in Plex's Favorites collection - "),
+    ] {
+        let mut it = favorite(1, "Bonkers", "/cold1", 2);
+        it.item.favorite = Some(server);
+        let plan = Case::new(tv_tiers(), &roomy(), vec![it]).build();
+        let reason = &plan.entries[0].reasons[0];
+        assert!(reason.starts_with(want), "{reason}");
+    }
+}
+
 /// A reclaim is rejected once it would push its hot destination past the model's
 /// default ceiling, even though there is plainly enough raw free space for the
 /// bytes themselves - packing a hot tier to the wire defeats the reason reclaim
@@ -876,7 +892,7 @@ fn a_favorite_scored_by_the_real_policy_is_reclaimed() {
         it.item.added = now.minus(days(3 * 365));
         it.item.ended = true;
         it.item.last_aired = Some(now.minus(days(2 * 365)));
-        it.item.jellyfin_favorite = starred;
+        it.item.favorite = starred.then_some(MediaServer::Jellyfin);
         it.eval = scoring::evaluate(&it.item, &policy, now);
         assert_eq!(it.eval.decision, decision);
         let mut case = Case::new(tv_tiers(), &roomy(), vec![it]);

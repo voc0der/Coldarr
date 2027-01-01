@@ -10,11 +10,11 @@ Values inside the YAML file can also use `${VAR}` substitution.
 
 | Configure | Reference |
 | --- | --- |
-| Radarr, Sonarr, Lidarr, Jellyfin, and download client connections | [Connections](connections.md) |
+| Radarr, Sonarr, Lidarr, media server, and download client connections | [Connections](connections.md) |
 | Container mounts, password, OIDC, HTTPS, and environment variables | [Docker and environment](docker.md) |
 | Hot and cold storage, fill limits, and mount checks | [Storage tiers](tiers.md) |
 | Moving finished downloads to seed storage, seeding rules, and removal | [Downloads and seeding](downloads.md) |
-| Library paths, Favorites, and artwork after a move | [Jellyfin](jellyfin.md) |
+| Library paths, Favorites, and artwork after a move | [Jellyfin](jellyfin.md) or [Plex](plex.md) |
 | Tags, thresholds, and cold eligibility | [Scoring and Favorites](scoring.md) |
 | Run summaries and scheduled jobs | [Notifications and scheduling](../features.md#keeping-tabs-on-it-without-watching-it) |
 | A complete starting YAML file | [Example configuration](example.md) |

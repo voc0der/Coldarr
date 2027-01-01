@@ -1,9 +1,9 @@
 //! Finds folders sitting on a configured tier path that no longer correspond to
-//! anything Radarr, Sonarr, Lidarr, Jellyfin or a download client still tracks - a movie
+//! anything Radarr, Sonarr, Lidarr, a media server or a download client still tracks - a movie
 //! deleted from Radarr whose folder was never cleaned up, a failed or partial
 //! import, a leftover from a prior reorganization, a download removed from
 //! its client without its files. "Known" means known to any configured service,
-//! not just the two *arr apps: a Jellyfin library can legitimately hold content
+//! not just the two *arr apps: a media library can legitimately hold content
 //! (home videos, directly-added media) that never touches Radarr/Sonarr, so that
 //! alone doesn't make it an orphan.
 //!
@@ -37,7 +37,7 @@ use crate::config::{DownloadClient, null_default};
 use crate::diskusage;
 use crate::downloader::Downloader;
 use crate::fsutil;
-use crate::jellyfin;
+use crate::medialibrary::MediaLibrary;
 use crate::model::{Tier, TierDomain, TierRole};
 use crate::paths;
 use crate::store::FileStore;
@@ -106,7 +106,8 @@ pub struct Sources {
     pub radarr: Option<Arc<RadarrClient>>,
     pub sonarr: Option<Arc<SonarrClient>>,
     pub lidarr: Option<Arc<LidarrClient>>,
-    pub jellyfin: Option<Arc<jellyfin::Client>>,
+    /// Every connected media server, not just the one Coldarr works with.
+    pub media_libraries: Vec<Arc<dyn MediaLibrary>>,
     /// Every connected download client - not just the one Coldarr tiers the downloads of, as
     /// another's may well be in the same folders.
     pub downloaders: Vec<Arc<dyn Downloader>>,
@@ -281,10 +282,10 @@ fn known_paths(sources: &Sources) -> anyhow::Result<HashSet<String>> {
         let series = sonarr.fetch_series().context("fetching sonarr series")?;
         known.extend(series.into_iter().map(|s| s.path));
     }
-    if let Some(jellyfin) = &sources.jellyfin {
-        let ids = jellyfin
+    for library in &sources.media_libraries {
+        let ids = library
             .library_item_ids()
-            .context("fetching jellyfin library item paths")?;
+            .with_context(|| format!("fetching {} library item paths", library.server().app()))?;
         known.extend(ids.into_keys());
     }
     if let Some(lidarr) = &sources.lidarr {

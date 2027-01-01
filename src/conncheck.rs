@@ -1,4 +1,4 @@
-//! Tests a connection to an app - Radarr, Sonarr, Lidarr, Jellyfin or a download client -
+//! Tests a connection to an app - Radarr, Sonarr, Lidarr, a media server or a download client -
 //! against its own API. Shared by the CLI's `connections test` command and the web GUI's "Test
 //! connection" button so both exercise the exact same check.
 
@@ -8,15 +8,17 @@ use anyhow::bail;
 
 use crate::arrapi::{LidarrClient, RadarrClient, SonarrClient};
 use crate::downloader::Downloader;
+use crate::medialibrary::{MediaLibrary, Patience};
 use crate::secrets::Connection;
-use crate::{deluge, jellyfin, qbit, transmission};
+use crate::{deluge, env, jellyfin, plex, qbit, transmission};
 
 /// The connections Coldarr knows how to test.
-pub const APPS: [&str; 7] = [
+pub const APPS: [&str; 8] = [
     "radarr",
     "sonarr",
     "lidarr",
     "jellyfin",
+    "plex",
     "qbittorrent",
     "deluge",
     "transmission",
@@ -34,15 +36,40 @@ pub fn test(app: &str, conn: &Connection) -> anyhow::Result<String> {
         "radarr" => RadarrClient::new(&conn.url, &conn.api_key).ping(),
         "sonarr" => SonarrClient::new(&conn.url, &conn.api_key).ping(),
         "lidarr" => LidarrClient::new(&conn.url, &conn.api_key).ping(),
-        "jellyfin" => {
-            let (version, _) = jellyfin::Client::new(&conn.url, &conn.api_key).ping()?;
-            Ok(version)
-        }
-        _ => match downloader(app, conn) {
-            Some(client) => client.version(),
-            None => bail!("unknown app {app:?}"),
+        _ => match (media_library(app, conn), downloader(app, conn)) {
+            (Some(server), _) => server.version(),
+            (_, Some(client)) => client.version(),
+            _ => bail!("unknown app {app:?}"),
         },
     }
+}
+
+/// Builds the client for a media server's stored or effective connection. `None` for an app
+/// that isn't one.
+///
+/// How long a server takes to list a moved item depends on its own settings and the size of
+/// the library, neither of which Coldarr can see - so how long to wait for it can be set
+/// with `COLDARR_<APP>_RESOLVE_INTERVAL` and `COLDARR_<APP>_RESOLVE_TIMEOUT`.
+pub fn media_library(app: &str, conn: &Connection) -> Option<Arc<dyn MediaLibrary>> {
+    let patient = |mut patience: Patience| {
+        let prefix = format!("COLDARR_{}_RESOLVE", app.to_uppercase());
+        env::override_duration(&mut patience.interval, &format!("{prefix}_INTERVAL"));
+        env::override_duration(&mut patience.timeout, &format!("{prefix}_TIMEOUT"));
+        patience
+    };
+    Some(match app {
+        "jellyfin" => {
+            let mut client = jellyfin::Client::new(&conn.url, &conn.api_key);
+            client.patience = patient(client.patience);
+            Arc::new(client)
+        }
+        "plex" => {
+            let mut client = plex::Client::new(&conn.url, &conn.api_key);
+            client.patience = patient(client.patience);
+            Arc::new(client)
+        }
+        _ => return None,
+    })
 }
 
 /// Builds the client for a download client's stored or effective connection - the one place
@@ -99,6 +126,9 @@ mod tests {
             "/transmission/rpc" => Reply::json(&json!({
                 "result": "success", "arguments": { "version": "1.2.3 (0)", "rpc-version": 17 },
             })),
+            "/" => {
+                Reply::ok(r#"{"MediaContainer": {"version": "1.2.3", "machineIdentifier": "id"}}"#)
+            }
             _ => Reply::ok(r#"{"version": "1.2.3", "Version": "1.2.3"}"#),
         }
     }
@@ -135,8 +165,8 @@ mod tests {
 
     #[test]
     fn unknown_and_unreachable_apps_fail() {
-        assert!(!valid("plex"));
-        assert!(test("plex", &Connection::default()).is_err());
+        assert!(!valid("emby"));
+        assert!(test("emby", &Connection::default()).is_err());
         let conn = Connection {
             url: Server::unreachable(),
             ..Connection::default()

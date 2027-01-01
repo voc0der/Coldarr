@@ -4,7 +4,7 @@
 media on primary storage and move cold titles to overflow drives.
 
 Coldarr looks at your library's age, size, tags, quality profiles, monitored
-state, Jellyfin Favorites, and available disk space. It asks Radarr and
+state, Jellyfin or Plex Favorites, and available disk space. It asks Radarr and
 Sonarr to move eligible items, so their databases stay the source of truth.
 Coldarr never moves files directly.
 
@@ -65,7 +65,7 @@ use the same configuration, and scheduled jobs stay off until enabled.
     Connections, storage tiers, Docker environment variables, and scoring
     policy.
 
--   :lucide-clapperboard: **[Jellyfin](configuration/jellyfin.md)**
+-   :lucide-clapperboard: **[Jellyfin](configuration/jellyfin.md) or [Plex](configuration/plex.md)**
 
     ---
 

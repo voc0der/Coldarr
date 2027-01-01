@@ -27,6 +27,7 @@ nav = [
     { "Storage tiers" = "configuration/tiers.md" },
     { "Downloads and seeding" = "configuration/downloads.md" },
     { "Jellyfin" = "configuration/jellyfin.md" },
+    { "Plex" = "configuration/plex.md" },
     { "Scoring and Favorites" = "configuration/scoring.md" },
     { "Example configuration" = "configuration/example.md" },
   ] },

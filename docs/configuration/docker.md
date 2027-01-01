@@ -106,6 +106,10 @@ container.
 `RADARR_URL` / `RADARR_API_KEY` (`SONARR_*`, `LIDARR_*`, `JELLYFIN_*`, `JELLYFIN_ENABLED`)
 :   Connection overrides - see [Connections](connections.md).
 
+`PLEX_URL` / `PLEX_TOKEN`
+:   Plex connection overrides: its address and the server owner's token - see
+    [Plex](plex.md#setup).
+
 `QBITTORRENT_URL` / `QBITTORRENT_API_KEY` / `QBITTORRENT_USERNAME` / `QBITTORRENT_PASSWORD`
 :   qBittorrent connection overrides. The URL alone is enough when qBittorrent's
     WebUI skips authentication for Coldarr's address; otherwise set an API key
@@ -118,8 +122,9 @@ container.
 :   Transmission connection overrides. The URL alone is enough when Transmission
     doesn't ask for a login.
 
-These connect a client; which one Coldarr uses is set on the Connections page
-or as `torrents.client` in `coldarr.yaml` - see
+These connect a media server or download client; which one Coldarr uses is set on
+the Connections page, or as `media_server` and `torrents.client` in
+`coldarr.yaml` - see [Media servers](connections.md#media-servers) and
 [Download clients](connections.md#download-clients).
 
 ### Move timing
@@ -137,6 +142,9 @@ or as `torrents.client` in `coldarr.yaml` - see
     between polls). Raise the timeout if you see
     `no Jellyfin item appeared at ... within` in the logs - see
     [Jellyfin](jellyfin.md#refresh-timeouts).
+
+`COLDARR_PLEX_RESOLVE_TIMEOUT` / `COLDARR_PLEX_RESOLVE_INTERVAL`
+:   The same for [Plex](plex.md#scanning-after-moves) (defaults `15m` / `5s`).
 
 ## Media paths
 

@@ -62,7 +62,7 @@ enum Command {
     Serve(serve::Options),
     /// Print the Coldarr version
     Version,
-    /// Manage Radarr, Sonarr, Lidarr, Jellyfin and download client connections (stored encrypted,
+    /// Manage Radarr, Sonarr, Lidarr, media server and download client connections (stored encrypted,
     /// or set via env vars)
     #[command(subcommand)]
     Connections(connections::Command),

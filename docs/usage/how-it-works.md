@@ -17,8 +17,8 @@ Each item is evaluated into one of three buckets:
 
 - `protected` - tagged `never-move`/`keep-hot`/etc, or has an active
   download/import. Never touched.
-- `hot` - should stay on primary storage (marked Favorite by any
-  Jellyfin user, recently added, a currently-airing series, or just
+- `hot` - should stay on primary storage (a Favorite in Jellyfin or
+  Plex, recently added, a currently-airing series, or just
   didn't score high enough to be cold). Never moved to cold, and
   reclaimed back from cold when it's a Favorite.
 - `cold` - safe to relocate to overflow storage, with a score used to
@@ -66,6 +66,10 @@ scan only fills in artwork it considers *missing* - so without this an
 item can land in the new tier with no poster at all. A whole-library
 scan is still used as a fallback if an item can't be found at its new
 path. See [Jellyfin](../configuration/jellyfin.md).
+
+With Plex, each new folder is scanned the same way, and nothing has to be
+refreshed: Plex recognizes the files and keeps the item it had. See
+[Plex](../configuration/plex.md).
 
 ## Downloads
 

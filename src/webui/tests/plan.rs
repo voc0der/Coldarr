@@ -5,6 +5,7 @@ use serde_json::json;
 
 use super::fakes::unfinished;
 use super::*;
+use crate::config::MediaServer;
 use crate::diskusage;
 use crate::logging::capture;
 use crate::mover::{Lock, RunProgress, RunSnapshot};
@@ -15,7 +16,7 @@ use crate::webui::runs::{ApplyRun, ApplyStatus};
 
 impl Site {
     /// Starts the current plan's moves, and waits for the run to be over.
-    fn apply(&self, restore_user_data: bool) {
+    pub(super) fn apply(&self, restore_user_data: bool) {
         let engine = self.server.engine().unwrap();
         let inventory = engine.build_inventory(Time::now()).unwrap();
         let plan = engine.build_plan(&inventory, Time::now());
@@ -249,8 +250,8 @@ fn a_run_lasts_until_jellyfin_is_done() {
 
     // It's old news an hour later.
     let later = |minutes| Time::now().plus(SignedDuration::from_mins(minutes));
-    assert!(ApplyStatus::library(&run, later(59)).is_some());
-    assert!(ApplyStatus::library(&run, later(61)).is_none());
+    assert!(ApplyStatus::library(&run, MediaServer::Jellyfin, later(59)).is_some());
+    assert!(ApplyStatus::library(&run, MediaServer::Jellyfin, later(61)).is_none());
 }
 
 #[test]
@@ -334,7 +335,7 @@ fn jellyfin_trouble_never_blocks_the_moves() {
     assert_eq!(radarr.moves().len(), 1);
     assert_eq!(*jellyfin.events.lock().unwrap(), ["full scan"]);
     assert!(capture::contains(
-        "webui: jellyfin update after apply failed: "
+        "webui: media server update after apply failed: "
     ));
 }
 
@@ -345,7 +346,7 @@ fn a_restore_that_cant_start_doesnt_hold_up_the_run() {
     site.apply(true);
     assert_eq!(radarr.moves().len(), 1);
     assert!(capture::contains(
-        "Jellyfin connection is not configured or enabled"
+        "no media server is configured and enabled"
     ));
 
     let (setup, radarr) = Setup::library();
@@ -360,7 +361,7 @@ fn a_restore_that_cant_start_doesnt_hold_up_the_run() {
         ["confirmed", "task looked up"]
     );
     assert!(capture::contains(
-        "starting Jellyfin user-data restore after apply failed"
+        "starting the user-data restore after apply failed"
     ));
     assert!(Lock::acquire(site.dir.path().to_str().unwrap()).is_ok());
 }

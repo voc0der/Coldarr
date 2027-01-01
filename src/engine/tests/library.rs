@@ -1,5 +1,8 @@
+use std::time::Duration;
+
 use super::*;
 use crate::env::testing;
+use crate::testclients::{Plex, password};
 
 fn movie(id: i64, title: &str, root: &str) -> Value {
     json!({
@@ -116,12 +119,35 @@ fn jellyfin_favorites_are_marked() {
     });
     setup.connect("jellyfin", &jellyfin.url);
     let inventory = setup.engine().build_inventory(Time::now()).unwrap();
-    let favorites: Vec<bool> = inventory
-        .items
-        .iter()
-        .map(|i| i.item.jellyfin_favorite)
-        .collect();
-    assert_eq!(favorites, [true, false]);
+    let favorites: Vec<_> = inventory.items.iter().map(|i| i.item.favorite).collect();
+    assert_eq!(favorites, [Some(MediaServer::Jellyfin), None]);
+}
+
+/// With both connected, favorites are only read from the media server that's picked.
+#[test]
+fn plex_favorites_are_marked() {
+    let mut setup = Setup::new();
+    let radarr = arr(vec![
+        movie(1, "Movie A", "/hot"),
+        movie(2, "Movie B", "/hot"),
+    ]);
+    setup.connect("radarr", &radarr.url);
+    setup.connect("jellyfin", &Server::unreachable());
+    let plex = Plex::new(&["/hot"]);
+    plex.add(2, 1, "/hot/Movie B");
+    let favorite = plex.state().item(2, false);
+    plex.state().collections = vec![(1, "Favorites", vec![favorite])];
+    let conn = Connection {
+        url: plex.server.url.clone(),
+        api_key: password().into(),
+        enabled: true,
+        ..Connection::default()
+    };
+    setup.connections.set("plex", conn).unwrap();
+    setup.config.media_server = MediaServer::Plex;
+    let inventory = setup.engine().build_inventory(Time::now()).unwrap();
+    let favorites: Vec<_> = inventory.items.iter().map(|i| i.item.favorite).collect();
+    assert_eq!(favorites, [None, Some(MediaServer::Plex)]);
 }
 
 /// Downloads tiers are qBittorrent's, so the library plan neither moves anything onto seed
@@ -207,7 +233,7 @@ fn uses_whatever_is_connected() {
     // The web GUI builds an engine on a fresh install to render the empty dashboard.
     let engine = setup.engine();
     assert!(engine.radarr.is_none() && engine.sonarr.is_none() && engine.lidarr.is_none());
-    assert!(engine.downloaders.is_empty() && engine.jellyfin.is_none());
+    assert!(engine.downloaders.is_empty() && engine.media_libraries.is_empty());
     assert!(engine.cutoffs.get().radarr_unmet_ids.contains(&5));
 
     for app in ["radarr", "sonarr", "lidarr", "jellyfin"] {
@@ -221,7 +247,7 @@ fn uses_whatever_is_connected() {
     setup.connections.set("qbittorrent", bare.clone()).unwrap();
     let engine = setup.engine();
     assert!(engine.radarr.is_some() && engine.sonarr.is_some() && engine.lidarr.is_some());
-    assert!(engine.downloader().is_some() && engine.jellyfin.is_some());
+    assert!(engine.downloader().is_some() && engine.media_library().is_some());
 
     // Saved, but switched off.
     let off = Connection {
@@ -229,7 +255,7 @@ fn uses_whatever_is_connected() {
         ..bare
     };
     setup.connections.set("jellyfin", off).unwrap();
-    assert!(setup.engine().jellyfin.is_none());
+    assert!(setup.engine().media_library().is_none());
 }
 
 #[test]

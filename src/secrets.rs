@@ -1,4 +1,4 @@
-//! Stores connection info for Radarr, Sonarr, Lidarr, Jellyfin and the download clients (a
+//! Stores connection info for Radarr, Sonarr, Lidarr, the media servers and the download clients (a
 //! URL plus an API key or a login) encrypted at rest, separate from the human-edited
 //! coldarr.yaml. It also resolves the env-var override layer: a
 //! container env var like RADARR_URL/RADARR_API_KEY always wins over whatever is
@@ -105,6 +105,11 @@ pub fn takes_password(app: &str) -> bool {
     takes_username(app) || app == "deluge"
 }
 
+/// What `app` calls its API key.
+pub fn key_name(app: &str) -> &'static str {
+    if app == "plex" { "token" } else { "API key" }
+}
+
 /// Whether `app` is signed in to with an API key.
 pub fn takes_api_key(app: &str) -> bool {
     app == "qbittorrent" || !takes_password(app)
@@ -112,7 +117,7 @@ pub fn takes_api_key(app: &str) -> bool {
 
 impl Connection {
     /// Whether this holds enough to reach `app`: a URL and an API key for the *arr
-    /// apps and Jellyfin, but only a URL for a download client.
+    /// apps and media servers, but only a URL for a download client.
     fn configured(&self, app: &str) -> bool {
         !self.url.is_empty() && (takes_password(app) || !self.api_key.is_empty())
     }
@@ -228,7 +233,7 @@ impl Store {
         let prefix = format!("{}_", app.to_uppercase());
         let var = |name: &str| Some(env::get(&format!("{prefix}{name}"))).filter(|v| !v.is_empty());
         let url = var("URL");
-        let api_key = takes_api_key(app).then(|| var("API_KEY")).flatten();
+        let api_key = takes_api_key(app).then(|| var(key_var(app))).flatten();
         let username = takes_username(app).then(|| var("USERNAME")).flatten();
         let password = takes_password(app).then(|| var("PASSWORD")).flatten();
 
@@ -257,13 +262,18 @@ impl Store {
     }
 }
 
+/// The end of the environment variable with `app`'s API key.
+fn key_var(app: &str) -> &'static str {
+    if app == "plex" { "TOKEN" } else { "API_KEY" }
+}
+
 /// The environment variables that override `app`'s stored connection, in the order
-/// the Connections page lists them: `<APP>_URL`, whichever of `<APP>_API_KEY`,
-/// `<APP>_USERNAME` and `<APP>_PASSWORD` it takes, and `<APP>_ENABLED` for Jellyfin.
+/// the Connections page lists them: `<APP>_URL`, whichever of `<APP>_API_KEY`
+/// (`PLEX_TOKEN` for Plex), `<APP>_USERNAME` and `<APP>_PASSWORD` it takes, and `<APP>_ENABLED` for Jellyfin.
 pub fn env_vars(app: &str) -> Vec<String> {
     [
         ("URL", true),
-        ("API_KEY", takes_api_key(app)),
+        (key_var(app), takes_api_key(app)),
         ("USERNAME", takes_username(app)),
         ("PASSWORD", takes_password(app)),
         ("ENABLED", app == "jellyfin"),
@@ -519,6 +529,7 @@ mod tests {
                 "TRANSMISSION_URL TRANSMISSION_USERNAME TRANSMISSION_PASSWORD",
             ),
             ("jellyfin", "JELLYFIN_URL JELLYFIN_API_KEY JELLYFIN_ENABLED"),
+            ("plex", "PLEX_URL PLEX_TOKEN"),
         ] {
             assert_eq!(env_vars(app).join(" "), want);
         }

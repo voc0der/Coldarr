@@ -6,8 +6,8 @@ use serde_json::{Value, json};
 use tempfile::TempDir;
 
 use super::*;
-use crate::qbit;
 use crate::testserver::{Reply, Server};
+use crate::{jellyfin, plex, qbit};
 
 /// A tier path to scan, and somewhere to keep the results.
 struct Fixture {
@@ -209,7 +209,7 @@ fn prunes_known_items_and_finds_orphans() {
         radarr: Some(Arc::new(RadarrClient::new(&radarr.url, "key"))),
         sonarr: Some(Arc::new(SonarrClient::new(&sonarr.url, "key"))),
         lidarr: Some(Arc::new(LidarrClient::new(&lidarr.url, "key"))),
-        jellyfin: Some(Arc::new(jellyfin::Client::new(&jellyfin.url, "key"))),
+        media_libraries: vec![Arc::new(jellyfin::Client::new(&jellyfin.url, "key"))],
         ..Sources::default()
     };
     f.finds(
@@ -319,9 +319,22 @@ fn an_unreachable_service_fails_the_scan() {
         f.library(),
         "fetching lidarr artists: ",
     );
-    let jellyfin = Some(Arc::new(jellyfin::Client::new(url, "key")));
-    let want = "fetching jellyfin library item paths: ";
-    f.fails(&Sources { jellyfin, ..none() }, f.library(), want);
+    let media_libraries: Vec<Arc<dyn MediaLibrary>> = vec![
+        Arc::new(jellyfin::Client::new(url, "key")),
+        Arc::new(plex::Client::new(url, "key")),
+    ];
+    for library in media_libraries {
+        let want = format!("fetching {} library item paths: ", library.server().app());
+        let media_libraries = vec![library];
+        f.fails(
+            &Sources {
+                media_libraries,
+                ..none()
+            },
+            f.library(),
+            &want,
+        );
+    }
     f.fails(
         &sources_at(url),
         f.downloads(),

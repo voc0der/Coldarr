@@ -3,10 +3,11 @@
 Jellyfin is optional, and only ever a consumer of the library - it never
 moves anything. It is used to read Favorites (so favorited items are kept
 on, or reclaimed to, hot storage) and to keep artwork intact across a move.
+Coldarr works with one media server at a time: Jellyfin, unless you pick
+[Plex](plex.md).
 
 See [Connections](connections.md) to add Jellyfin and
-[Scoring and Favorites](scoring.md#jellyfin-favorites) for the protection
-rules.
+[Scoring and Favorites](scoring.md#favorites) for the protection rules.
 
 ## Library paths
 

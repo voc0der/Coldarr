@@ -5,7 +5,7 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
-use crate::config::{null_default, number, strings};
+use crate::config::{MediaServer, null_default, number, strings};
 use crate::time::Time;
 
 /// Declares an enum stored as text that also keeps a value it doesn't know, so
@@ -295,11 +295,10 @@ pub struct MediaItem {
     /// in progress for this item. Items in this state must never be moved.
     pub in_active_queue: bool,
 
-    /// True if this item is marked as a Favorite in Jellyfin (matched by path),
-    /// only ever set when Jellyfin is configured. Favorited items are kept on
-    /// hot storage: never moved to cold, and pulled back to hot if they are
-    /// already on cold.
-    pub jellyfin_favorite: bool,
+    /// The media server this item is a favorite in (matched by path), if any.
+    /// Favorited items are kept on hot storage: never moved to cold, and pulled
+    /// back to hot if they are already on cold.
+    pub favorite: Option<MediaServer>,
 }
 
 impl Default for MediaItem {
@@ -323,7 +322,7 @@ impl Default for MediaItem {
             upcoming: false,
             last_aired: None,
             in_active_queue: false,
-            jellyfin_favorite: false,
+            favorite: None,
         }
     }
 }

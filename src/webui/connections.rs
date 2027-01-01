@@ -5,18 +5,33 @@ use url::Url;
 
 use super::web::{Request, Response};
 use super::{Nav, Outcome, Server};
-use crate::config::DownloadClient;
+use crate::config::{DownloadClient, MediaServer};
 use crate::conncheck;
-use crate::secrets::{self, Connection, Source, takes_api_key, takes_password, takes_username};
+use crate::secrets::{
+    self, Connection, Source, key_name, takes_api_key, takes_password, takes_username,
+};
 
 #[derive(Template)]
 #[template(path = "connections.html")]
 struct ConnectionsPage {
     nav: Nav,
     outcome: Outcome,
-    /// The download client in use.
-    client: DownloadClient,
+    pickers: [Picker; 2],
     rows: Vec<Row>,
+}
+
+/// A choice between apps of which Coldarr works with one at a time.
+struct Picker {
+    title: &'static str,
+    hint: &'static str,
+    label: &'static str,
+    /// Where the choice is posted to, and the field it's in.
+    path: &'static str,
+    field: &'static str,
+    /// Each app, and its name.
+    choices: Vec<(&'static str, &'static str)>,
+    /// The app in use, whose connection follows the picker.
+    chosen: &'static str,
 }
 
 /// One app's connection, as the page shows it.
@@ -27,7 +42,7 @@ struct Row {
     /// Set through environment variables, which the page can't change.
     locked: bool,
     external_url: String,
-    /// The download client in use instead, for one that isn't.
+    /// The media server or download client in use instead, for one that isn't.
     unused_for: Option<&'static str>,
 }
 
@@ -38,6 +53,7 @@ impl Row {
             "sonarr" => 8989,
             "lidarr" => 8686,
             "jellyfin" => 8096,
+            "plex" => 32400,
             "deluge" => 8112,
             "transmission" => 9091,
             _ => 8080,
@@ -50,6 +66,9 @@ impl Row {
             "lidarr" => Some(
                 "Optional. Coldarr doesn't move music libraries - it only asks Lidarr whether a music download has been imported before moving that download off the download drive.",
             ),
+            "plex" => Some(
+                "Optional. Plex is told where a title is after a move, and everything in a Plex collection named Favorites is kept on hot storage.",
+            ),
             _ if self.takes_password() => Some(
                 "Optional. Lets Coldarr move finished downloads from the download drive to seed storage once they've settled, and remove them once their trackers' seeding requirements are met - see Settings > Downloads.",
             ),
@@ -59,6 +78,15 @@ impl Row {
 
     fn takes_api_key(&self) -> bool {
         takes_api_key(self.app)
+    }
+
+    /// What the key's field is labeled.
+    fn key_label(&self) -> &'static str {
+        if self.app == "plex" {
+            "Token"
+        } else {
+            "API key"
+        }
     }
 
     fn takes_username(&self) -> bool {
@@ -73,7 +101,7 @@ impl Row {
     /// Whether the Links column on Plan and History can link into the app, which is all an
     /// External URL is for.
     fn has_links(&self) -> bool {
-        matches!(self.app, "radarr" | "sonarr" | "jellyfin")
+        matches!(self.app, "radarr" | "sonarr" | "jellyfin" | "plex")
     }
 
     fn env_vars(&self) -> Vec<String> {
@@ -88,7 +116,18 @@ pub struct TestResult(pub anyhow::Result<String>);
 
 impl Server {
     pub(super) fn connections_page(&self, outcome: Outcome) -> Response {
-        let client = self.config().torrents.client;
+        let config = self.config();
+        let (server, client) = (config.media_server, config.torrents.client);
+        let unused_for = |app| {
+            let in_use = if MediaServer::of(app).is_some() {
+                (server.app(), server.title())
+            } else if DownloadClient::of(app).is_some() {
+                (client.app(), client.title())
+            } else {
+                return None;
+            };
+            (app != in_use.0).then_some(in_use.1)
+        };
         let row = |app| {
             let (conn, source) = self.connections.effective(app);
             // The external URL has no environment variable, so it's read from what's
@@ -100,20 +139,51 @@ impl Server {
                 conn,
                 locked: source == Source::Env,
                 external_url,
-                unused_for: takes_password(app)
-                    .then(|| client.title())
-                    .filter(|_| app != client.app()),
+                unused_for: unused_for(app),
             }
         };
-        // A download client that's neither in use nor connected is only in the picker.
+        // One that's neither in use nor connected is only in its picker.
         let shown = |row: &Row| row.unused_for.is_none() || !row.conn.url.is_empty();
         let rows = conncheck::APPS.into_iter().map(row).filter(shown).collect();
         Response::page(&ConnectionsPage {
             nav: self.nav(),
             outcome,
-            client,
+            pickers: [
+                Picker {
+                    title: "Media server",
+                    hint: "Coldarr works with one media server at a time. Pick it here, then set up its connection below.",
+                    label: "Server",
+                    path: "media-server",
+                    field: "server",
+                    choices: MediaServer::ALL.map(|s| (s.app(), s.title())).into(),
+                    chosen: server.app(),
+                },
+                Picker {
+                    title: "Download client",
+                    hint: "Coldarr works with the downloads of one client at a time. Pick it here, then set up its connection below.",
+                    label: "Client",
+                    path: "download-client",
+                    field: "client",
+                    choices: DownloadClient::ALL.map(|c| (c.app(), c.title())).into(),
+                    chosen: client.app(),
+                },
+            ],
             rows,
         })
+    }
+
+    /// Changes which media server Coldarr works with. The connections themselves stay.
+    pub(super) fn choose_media_server(&self, request: &Request) -> Response {
+        let choose = || {
+            let server = MediaServer::of(&request.field("server"))
+                .ok_or_else(|| anyhow!("unknown media server"))?;
+            self.update_config(|config| {
+                config.media_server = server;
+                Ok(())
+            })?;
+            Ok(format!("Media server set to {}.", server.title()))
+        };
+        self.connections_page(Some(choose()))
     }
 
     /// Changes which download client Coldarr works with. The connections themselves stay.
@@ -156,7 +226,8 @@ impl Server {
             fill_secrets(app, &mut conn, request, &saved)?;
             ensure!(
                 !conn.api_key.is_empty() || takes_password(app),
-                "API key is required"
+                "The {} is required",
+                key_name(app)
             );
             self.connections.set(app, conn)?;
             Ok(format!("{app} connection saved."))
@@ -207,7 +278,7 @@ impl Server {
             if takes_password(app) {
                 ensure!(!conn.url.is_empty(), "URL is required to test");
             } else if conn.url.is_empty() || conn.api_key.is_empty() {
-                bail!("URL and API key are required to test");
+                bail!("URL and {} are required to test", key_name(app));
             }
             Ok(format!(
                 "Connected - version {}",
@@ -242,9 +313,10 @@ fn fill_secrets(
         } else {
             ""
         };
+        let key = key_name(app);
         ensure!(
             !moved,
-            "Enter the API key again for this URL{or_forget}: a saved API key is only sent to the URL it was saved for."
+            "Enter the {key} again for this URL{or_forget}: a saved {key} is only sent to the URL it was saved for."
         );
         conn.api_key.clone_from(&saved.api_key);
     }

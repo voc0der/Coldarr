@@ -1,5 +1,5 @@
 use std::sync::Mutex;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use super::*;
 use crate::env::testing;
@@ -122,10 +122,10 @@ fn moved(title: &str, reported: bool) -> RunEntry<MoveEntry> {
 #[test]
 fn does_nothing_without_jellyfin() {
     let engine = Setup::new().engine();
-    assert!(engine.start_jellyfin_follow_up().is_none());
+    assert!(engine.start_follow_up().is_none());
     assert!(engine.arr_mover(None).reporter.is_none());
     engine
-        .notify_jellyfin_moved(&[moved("Movie A", false)], None)
+        .finish_follow_up(&[moved("Movie A", false)], None)
         .unwrap();
 }
 
@@ -142,7 +142,7 @@ fn reports_only_what_the_run_could_not() {
     let moved = [moved("Reported", true), moved("Unreported", false)];
     jellyfin
         .engine("5s")
-        .notify_jellyfin_moved(&moved, None)
+        .finish_follow_up(&moved, None)
         .unwrap();
     let mut state = jellyfin.state();
     state.refreshed.sort();
@@ -160,7 +160,7 @@ fn refreshes_as_the_move_lands() {
     jellyfin.state().items_after_report =
         Some(vec![item("new", "Movie", "/cold/Movie A/Movie A.mkv")]);
     let engine = jellyfin.engine("5s");
-    let follow_up = engine.start_jellyfin_follow_up().unwrap();
+    let follow_up = engine.start_follow_up().unwrap();
 
     // The mover's landing signal, with the rest of the run still to go.
     let reporter = engine.arr_mover(Some(&follow_up)).reporter.unwrap();
@@ -177,7 +177,7 @@ fn refreshes_as_the_move_lands() {
     }
 
     engine
-        .notify_jellyfin_moved(&[moved("Movie A", true)], Some(&follow_up))
+        .finish_follow_up(&[moved("Movie A", true)], Some(&follow_up))
         .unwrap();
     assert_eq!(jellyfin.state().refreshed, ["new"], "not repeated");
 }
@@ -190,13 +190,13 @@ fn falls_back_to_a_library_scan() {
     let engine = jellyfin.engine("5s");
     let mut lost = [moved("Lost Movie", false)];
     lost[0].landed_path = None;
-    let err = error(engine.notify_jellyfin_moved(&lost, None));
+    let err = error(engine.finish_follow_up(&lost, None));
     let want = "no landed path recorded for Lost Movie; fell back to a whole-library scan";
     assert_eq!(err, want);
     assert_eq!(jellyfin.state().scans, 1);
 
     jellyfin.state().fail_scan = true;
-    let err = error(engine.notify_jellyfin_moved(&lost, None));
+    let err = error(engine.finish_follow_up(&lost, None));
     assert!(
         err.contains("; whole-library fallback scan also failed: "),
         "{err}"
@@ -210,12 +210,12 @@ fn falls_back_to_a_library_scan() {
 fn a_failed_follow_up_is_surfaced_not_repeated() {
     let jellyfin = FakeJellyfin::new(Vec::new());
     let engine = jellyfin.engine("50ms");
-    let follow_up = engine.start_jellyfin_follow_up().unwrap();
+    let follow_up = engine.start_follow_up().unwrap();
     follow_up
         .report_moved("/hot/Movie A", "/cold/Movie A")
         .unwrap();
     let moved = [moved("Movie A", true)];
-    let err = error(engine.notify_jellyfin_moved(&moved, Some(&follow_up)));
+    let err = error(engine.finish_follow_up(&moved, Some(&follow_up)));
     assert!(
         err.contains("no Jellyfin item appeared at /cold/Movie A"),
         "{err}"
@@ -232,7 +232,7 @@ fn a_failed_report_is_left_for_the_end_of_the_run() {
     let jellyfin = FakeJellyfin::new(vec![item("a", "Movie", "/cold/Movie A/Movie A.mkv")]);
     jellyfin.state().fail_reports = true;
     let engine = jellyfin.engine("5s");
-    let follow_up = engine.start_jellyfin_follow_up().unwrap();
+    let follow_up = engine.start_follow_up().unwrap();
     assert!(
         follow_up
             .report_moved("/hot/Movie A", "/cold/Movie A")
@@ -241,9 +241,7 @@ fn a_failed_report_is_left_for_the_end_of_the_run() {
 
     jellyfin.state().fail_reports = false;
     let moved = [moved("Movie A", false)];
-    engine
-        .notify_jellyfin_moved(&moved, Some(&follow_up))
-        .unwrap();
+    engine.finish_follow_up(&moved, Some(&follow_up)).unwrap();
     let state = jellyfin.state();
     assert_eq!(state.reported, ["/hot/Movie A", "/cold/Movie A"]);
     assert_eq!((state.refreshed.len(), state.scans), (1, 0));
