@@ -4,6 +4,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use super::*;
 use crate::downloader::Activity;
+use crate::testclients::password;
 use crate::testserver::{Reply, Request, Server};
 use crate::time::Time;
 
@@ -29,7 +30,7 @@ struct State {
 impl FakeQbit {
     fn new() -> FakeQbit {
         let state = Arc::new(Mutex::new(State {
-            password: "secret",
+            password: password(),
             api_key: "",
             no_auth: false,
             banned: false,
@@ -55,8 +56,8 @@ impl FakeQbit {
         change(&mut self.state.lock().unwrap());
     }
 
-    fn client(&self, api_key: &str, username: &str, password: &str) -> Client {
-        client(&self.server.url, api_key, username, password)
+    fn client(&self, api_key: &str, username: &str) -> Client {
+        client(&self.server.url, api_key, username)
     }
 
     fn logins(&self) -> usize {
@@ -64,13 +65,14 @@ impl FakeQbit {
     }
 }
 
-fn client(url: &str, api_key: &str, username: &str, password: &str) -> Client {
+/// Without a username there's no login, and the password is never sent.
+fn client(url: &str, api_key: &str, username: &str) -> Client {
     Client::new(
         url,
         Auth {
             api_key: api_key.into(),
             username: username.into(),
-            password: password.into(),
+            password: password().into(),
         },
     )
 }
@@ -142,7 +144,7 @@ fn error<T: std::fmt::Debug>(result: anyhow::Result<T>) -> String {
 #[test]
 fn logs_in_once_and_reuses_the_session() {
     let fake = FakeQbit::new();
-    let c = client(&format!("{}/", fake.server.url), "", "admin", "secret");
+    let c = client(&format!("{}/", fake.server.url), "", "admin");
     for _ in 0..3 {
         assert_eq!(c.version().unwrap(), "v5.2.3");
     }
@@ -154,7 +156,7 @@ fn logs_in_once_and_reuses_the_session() {
 #[test]
 fn signs_in_again_when_the_session_lapses() {
     let fake = FakeQbit::new();
-    let c = fake.client("", "admin", "secret");
+    let c = fake.client("", "admin");
     c.version().unwrap();
     fake.with(|s| s.sessions.clear());
     c.version().unwrap();
@@ -173,16 +175,17 @@ fn signs_in_again_when_the_session_lapses() {
 #[test]
 fn auth_failures_are_clear_and_never_retried() {
     let fake = FakeQbit::new();
-    let e = fake.client("", "admin", "wrong").version().unwrap_err();
+    fake.with(|s| s.password = "changed");
+    let e = fake.client("", "admin").version().unwrap_err();
     assert!(e.is::<AuthError>() && e.to_string().contains("rejected the username or password"));
     // Repeating a rejected login is how addresses get banned.
     assert_eq!(fake.logins(), 1);
 
-    let e = fake.client("", "", "").version().unwrap_err();
+    let e = fake.client("", "").version().unwrap_err();
     assert!(e.is::<AuthError>() && e.to_string().contains("needs a login"));
 
     fake.with(|s| s.banned = true);
-    let e = fake.client("", "admin", "secret").version().unwrap_err();
+    let e = fake.client("", "admin").version().unwrap_err();
     assert!(
         e.is::<AuthError>()
             && e.to_string()
@@ -194,7 +197,7 @@ fn auth_failures_are_clear_and_never_retried() {
 #[test]
 fn banned_without_an_explanation() {
     let server = Server::fixed(403, "");
-    let e = error(client(&server.url, "", "admin", "secret").version());
+    let e = error(client(&server.url, "", "admin").version());
     assert!(e.ends_with("too many failed logins"), "{e}");
 }
 
@@ -202,15 +205,15 @@ fn banned_without_an_explanation() {
 fn api_keys() {
     let fake = FakeQbit::new();
     fake.with(|s| s.api_key = "key-123");
-    fake.client("key-123", "", "").version().unwrap();
+    fake.client("key-123", "").version().unwrap();
     assert_eq!(fake.logins(), 0);
 
-    let e = error(fake.client("wrong", "", "").version());
+    let e = error(fake.client("wrong", "").version());
     assert!(e.contains("did not accept the API key"));
 
     // A key qBittorrent turns down falls back to the username and password, and
     // later requests skip the key entirely.
-    let c = fake.client("wrong", "admin", "secret");
+    let c = fake.client("wrong", "admin");
     c.version().unwrap();
     c.version().unwrap();
     assert_eq!(fake.logins(), 1);
@@ -222,17 +225,17 @@ fn api_keys() {
 
 #[test]
 fn no_login_is_needed_when_the_web_ui_skips_it() {
-    FakeQbit::open("[]").client("", "", "").version().unwrap();
+    FakeQbit::open("[]").client("", "").version().unwrap();
 }
 
 /// A request that never gets a usable answer is an error, never an empty list -
 /// "qBittorrent has no downloads" would make every file it seeds look orphaned.
 #[test]
 fn unusable_answers_are_errors() {
-    let open = |url: &str| client(url, "", "", "");
+    let open = |url: &str| client(url, "", "");
     assert!(open(&Server::unreachable()).torrents().is_err());
     assert!(error(open("http://qbit host:8080").torrents()).contains("building request"));
-    let e = error(client(&Server::unreachable(), "", "admin", "secret").version());
+    let e = error(client(&Server::unreachable(), "", "admin").version());
     assert!(e.contains(LOGIN_PATH), "{e}");
 
     // A login page in front of qBittorrent (an auth proxy) answering 200.
@@ -261,7 +264,7 @@ fn unusable_answers_are_errors() {
         Some(500)
     );
     assert!(c.labels().is_err());
-    let c = client(&broken.url, "", "u", "p");
+    let c = client(&broken.url, "", "admin");
     assert_eq!(code(c.version().unwrap_err()), Some(500));
 }
 
@@ -276,7 +279,7 @@ fn a_connection_lost_after_signing_in_again_is_an_error() {
             ..Reply::ok("v5")
         },
     });
-    let e = error(client(&server.url, "", "admin", "secret").version());
+    let e = error(client(&server.url, "", "admin").version());
     assert!(e.starts_with("GET /api/v2/app/version: "), "{e}");
 }
 
@@ -295,7 +298,7 @@ fn torrents_are_normalized() {
             {"hash": "456", "state": "pausedUP", "tags": "", "completion_on": -1}
         ]"#,
     );
-    let torrents = fake.client("", "", "").torrents().unwrap();
+    let torrents = fake.client("", "").torrents().unwrap();
     let [seeding, downloading, old] = &torrents[..] else {
         panic!("{torrents:?}");
     };
@@ -331,7 +334,7 @@ fn torrents_are_normalized() {
 #[test]
 fn torrents_by_hash() {
     let fake = FakeQbit::open("[]");
-    let c = fake.client("", "", "");
+    let c = fake.client("", "");
     assert!(c.torrents_by_hash(&[]).unwrap().is_empty());
     assert!(fake.server.requests().is_empty(), "nothing to ask about");
     c.torrents_by_hash(&hashes(&["a", "b"])).unwrap();
@@ -341,7 +344,7 @@ fn torrents_by_hash() {
 #[test]
 fn labels_trackers_and_files() {
     let fake = FakeQbit::open("[]");
-    let c = fake.client("", "", "");
+    let c = fake.client("", "");
     let label = |name: &str, kind| Label {
         name: name.into(),
         kind,
@@ -370,7 +373,7 @@ fn labels_trackers_and_files() {
 #[test]
 fn writes() {
     let fake = FakeQbit::new();
-    let c = fake.client("", "admin", "secret");
+    let c = fake.client("", "admin");
     let (one, two) = (hashes(&["a"]), hashes(&["a", "b"]));
     c.set_location(&two, "/seed/movies").unwrap();
     c.set_label(&one, "seed").unwrap();
