@@ -324,8 +324,8 @@ static ROUTES: LazyLock<Vec<Route>> = LazyLock::new(|| {
         post("/settings/notifications/test", |s, r| {
             s.test_notifications(r)
         }),
-        post("/settings/notifications/delete", |s, _| {
-            s.delete_notifications()
+        post("/settings/notifications/delete", |s, r| {
+            s.delete_notifications(r)
         }),
         get("/settings/auth", |s, _| s.auth_page()),
         post("/settings/auth", |s, r| s.save_auth(r)),

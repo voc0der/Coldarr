@@ -87,11 +87,12 @@ the CLI, click around in the GUI, or both.
 
 ## Keeping tabs on it without watching it
 
-**Settings > Notifications** takes a webhook URL for your own
-[Apprise](https://github.com/caronc/apprise) endpoint. Point it there and
-every run - scheduled or manual - sends you a one-line summary. Flip on
-Verbose if you also want a ping per item, not just the summary; it's off by
-default so a big move doesn't spam you.
+**Settings > Notifications** sends a one-line summary of every run -
+scheduled or manual - to your own [Apprise](https://github.com/caronc/apprise)
+endpoint, a Discord channel, or any webhook that takes JSON, such as ntfy or
+Gotify. Flip on Verbose if you also want a ping per item, not just the
+summary; it's off by default so a big move doesn't spam you. See
+[Notifications](configuration/notifications.md) for setting each one up.
 
 **Settings > Scheduler** adds five jobs, all off until you turn them on
 (and three more for downloads, with a download client connected - see

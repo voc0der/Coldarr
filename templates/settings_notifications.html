@@ -1,43 +1,102 @@
 {% extends "layout.html" %}
 {% import "icons.html" as icon %}
+{% macro url_field(app, is_set, example) %}<input type="password" id="{{ app }}_url" name="{{ app }}_url" {% if *is_set %}placeholder="(unchanged - leave blank to keep it)"{% else %}required placeholder="{{ example }}"{% endif %}>{% endmacro %}
 {% block title %}Notifications{% endblock %}
 {% block content %}
 {% include "partials/settings_subnav.html" %}
 <h1>Notifications</h1>
-<p class="muted">Coldarr can send a webhook to a self-hosted <a href="https://github.com/caronc/apprise" target="_blank" rel="noopener">Apprise</a> endpoint whenever a scheduled or manual task finishes.</p>
+<p class="muted">Coldarr can send a notification whenever a scheduled or manual task finishes: through your own <a href="https://github.com/caronc/apprise" target="_blank" rel="noopener">Apprise</a> endpoint, to a Discord channel, or to any webhook that takes JSON.</p>
 
 {% include "partials/outcome.html" %}
 
 <div class="card">
   <form class="stacked" method="post" action="/settings/notifications">
     <div>
-      <label for="apprise_url">Apprise URL</label>
-      <input type="password" id="apprise_url" name="apprise_url" placeholder="{% if url_set %}(unchanged - leave blank to keep it){% else %}https://notify.example.com/notify/apprise{% endif %}">
-      <p class="hint">Stored encrypted, the same way the connections to your other apps are - a webhook URL can itself act as a bearer credential.</p>
+      <label for="service">Service</label>
+      <select id="service" name="service" onchange="coldarrToggleService()">
+        {% for (service, _) in services %}<option value="{{ service.app() }}" {% if *service == settings.service %}selected{% endif %}>{{ service.title() }}</option>{% endfor %}
+      </select>
     </div>
-    <div>
+    {% for (service, is_set) in services %}
+    <div data-services="{{ service.app() }}">
+      <label for="{{ service.app() }}_url">{{ service.url_name() }}</label>
+      {% match service %}
+      {% when NotificationService::Apprise %}
+      {{ url_field(service.app(), is_set, "https://notify.example.com/notify/apprise") }}
+      <p class="hint">Stored encrypted, the same way the connections to your other apps are - a webhook URL can itself act as a bearer credential.</p>
+      {% when NotificationService::Discord %}
+      {{ url_field(service.app(), is_set, "https://discord.com/api/webhooks/...") }}
+      <p class="hint">In Discord, open the channel's settings, then Integrations &gt; Webhooks. Stored encrypted, since anyone who has the URL can post to the channel.</p>
+      {% when NotificationService::Custom %}
+      {{ url_field(service.app(), is_set, "https://ntfy.example.com") }}
+      <p class="hint">Gets a POST request with the JSON below. Stored encrypted, like the headers.</p>
+      {% endmatch %}
+    </div>
+    {% endfor %}
+    <div data-services="apprise">
       <label for="tag">Tag</label>
       <input type="text" id="tag" name="tag" value="{{ settings.tag }}" placeholder="e.g. mobile (leave blank if you don't use Apprise tags)">
       <p class="hint">Many Apprise API setups route entirely by tag and reject a request that doesn't include one (a 424 response usually means this). Leave blank only if your Apprise endpoint has an untagged/default target.</p>
+    </div>
+    <div data-services="custom">
+      <label for="custom_headers">Headers <span class="hint">(optional)</span></label>
+      <textarea id="custom_headers" name="custom_headers" rows="2" autocomplete="off" spellcheck="false" placeholder="{% if headers_set %}(unchanged - leave blank to keep them for this URL){% else %}Authorization: Bearer ...{% endif %}"></textarea>
+      <p class="hint">One per line, such as a token the webhook asks for.</p>
+      {% if headers_set %}
+      <div class="checkbox-row">
+        <input type="checkbox" id="clear_headers" name="clear_headers">
+        <label for="clear_headers" style="font-weight:400">Forget the saved headers</label>
+      </div>
+      {% endif %}
+    </div>
+    <div data-services="custom">
+      <label for="custom_body">JSON body</label>
+      <textarea id="custom_body" name="custom_body" rows="7" autocomplete="off" spellcheck="false" oninput="coldarrCheckBody()">{{ self.body() }}</textarea>
+      <p class="hint"><code>{{ "{{title}}" }}</code>, <code>{{ "{{body}}" }}</code> and <code>{{ "{{level}}" }}</code> (info, success, warning or failure) are filled in for each notification, and have to be inside quotes. This is kept in coldarr.yaml as it is, so a secret is better off in a header.</p>
     </div>
     <div class="checkbox-row">
       <input type="checkbox" id="verbose" name="verbose" {% if settings.verbose %}checked{% endif %}>
       <label for="verbose" style="font-weight:400">Verbose - also send one notification per item (moved file, cold-storage path checked), not just a summary</label>
     </div>
-    <div class="checkbox-row">
+    <div class="checkbox-row" data-services="apprise custom">
       <input type="checkbox" id="markdown" name="markdown" {% if settings.markdown %}checked{% endif %}>
-      <label for="markdown" style="font-weight:400">Markdown - format messages with a Coldarr action header, bold labels, and code spans for paths/titles instead of plain text</label>
+      <label for="markdown" style="font-weight:400">Markdown - format messages with bold labels and code spans for paths/titles instead of plain text</label>
     </div>
     <div class="btn-row">
       <button type="submit" class="btn btn-primary">Save</button>
       <button type="button" class="btn" hx-post="/settings/notifications/test" hx-include="closest form" hx-target="#notify-test-result" hx-swap="innerHTML">{{ icon::bell() }} Send test notification</button>
     </div>
   </form>
-  {% if url_set %}
-  <form method="post" action="/settings/notifications/delete" onsubmit="return confirm('Remove the saved Apprise URL?')" style="margin-top:0.5rem">
+  {% for (service, is_set) in services %}
+  {% if *is_set %}
+  <form data-services="{{ service.app() }}" method="post" action="/settings/notifications/delete" onsubmit="return confirm('Remove the saved {{ service.url_name() }}{% if *service == NotificationService::Custom %} and headers{% endif %}?')" style="margin-top:0.5rem">
+    <input type="hidden" name="service" value="{{ service.app() }}">
     <button type="submit" class="btn btn-danger">{{ icon::trash() }} Remove</button>
   </form>
   {% endif %}
+  {% endfor %}
   <div id="notify-test-result"></div>
 </div>
+
+<script>
+  function coldarrToggleService() {
+    var chosen = document.getElementById("service").value;
+    document.querySelectorAll("[data-services]").forEach(function (el) {
+      var on = el.dataset.services.split(" ").includes(chosen);
+      el.style.display = on ? "" : "none";
+      {# Hidden fields are disabled too, so they're neither validated nor submitted. #}
+      el.querySelectorAll("input, textarea").forEach(function (field) { field.disabled = !on; });
+    });
+    document.getElementById("notify-test-result").replaceChildren();
+  }
+  {# Caught here, a mistake doesn't cost the URL and headers typed along with it. #}
+  function coldarrCheckBody() {
+    var body = document.getElementById("custom_body");
+    var problem = "";
+    try { JSON.parse(body.value.trim() || "{}"); } catch (error) { problem = "Not valid JSON: " + error.message; }
+    body.setCustomValidity(problem);
+  }
+  coldarrToggleService();
+  coldarrCheckBody();
+</script>
 {% endblock %}

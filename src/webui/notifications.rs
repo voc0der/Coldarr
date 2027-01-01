@@ -1,119 +1,183 @@
-use anyhow::ensure;
+use anyhow::{Context as _, ensure};
 use askama::Template;
 use url::Url;
 
-use super::connections::TestResult;
+use super::connections::{TestResult, same_address};
 use super::web::{Request, Response};
 use super::{Nav, Outcome, Server};
-use crate::config::NotificationsConfig;
-use crate::notify::Notifier;
+use crate::config::{NotificationService, NotificationsConfig};
+use crate::notify::{self, Notifier};
 use crate::secrets::Connection;
-
-/// What the Apprise URL is stored under. It can itself act as a bearer credential, so it's
-/// encrypted with the apps' keys rather than kept in coldarr.yaml.
-const URL_APP: &str = "apprise";
 
 #[derive(Template)]
 #[template(path = "settings_notifications.html")]
 struct NotificationsPage {
     nav: Nav,
     outcome: Outcome,
-    /// The URL itself is never shown, any more than an API key is.
-    url_set: bool,
+    /// Each service, and whether its URL is saved. The URL itself is never shown, any more
+    /// than an API key is.
+    services: [(NotificationService, bool); 3],
+    /// Whether a custom webhook's headers are saved. They aren't shown either.
+    headers_set: bool,
     settings: NotificationsConfig,
+}
+
+impl NotificationsPage {
+    /// The JSON a custom webhook is sent, ready to edit.
+    fn body(&self) -> &str {
+        if self.settings.custom_body.is_empty() {
+            notify::DEFAULT_BODY
+        } else {
+            &self.settings.custom_body
+        }
+    }
 }
 
 impl Server {
     /// Sends notifications as the settings say to, if there's a URL to send them to.
     pub(super) fn notifier(&self) -> Notifier {
-        let NotificationsConfig {
-            verbose,
-            markdown,
-            tag,
-        } = self.config().notifications.clone();
-        Notifier {
-            url: self.apprise_url(),
-            verbose,
-            markdown,
-            tag,
-        }
+        let settings = self.config().notifications.clone();
+        notifier(self.webhook(settings.service), settings)
     }
 
-    fn apprise_url(&self) -> String {
-        self.connections.get(URL_APP).unwrap_or_default().url
+    /// Where a service's notifications go: its URL, and for a custom webhook its headers,
+    /// stored as the API key. Both can act as a bearer credential, so they're encrypted
+    /// with the apps' keys rather than kept in coldarr.yaml.
+    fn webhook(&self, service: NotificationService) -> Connection {
+        self.connections.get(service.app()).unwrap_or_default()
     }
 
     pub(super) fn notifications_page(&self, outcome: Outcome) -> Response {
+        self.notifications_page_with(outcome, self.config().notifications.clone())
+    }
+
+    fn notifications_page_with(&self, outcome: Outcome, settings: NotificationsConfig) -> Response {
+        let custom = self.webhook(NotificationService::Custom);
         Response::page(&NotificationsPage {
             nav: self.nav(),
             outcome,
-            url_set: !self.apprise_url().is_empty(),
-            settings: self.config().notifications.clone(),
+            services: NotificationService::ALL
+                .map(|service| (service, !self.webhook(service).url.is_empty())),
+            headers_set: !custom.api_key.is_empty(),
+            settings,
         })
     }
 
     pub(super) fn save_notifications(&self, request: &Request) -> Response {
+        let settings = self.typed_settings(request);
         let save = || {
-            // A blank URL means "keep whatever's saved", as an API key does. Clearing it is
-            // what the Remove button is for.
-            let url = request.trimmed("apprise_url");
-            if !url.is_empty() {
-                check_url(&url)?;
-                self.connections.set(
-                    URL_APP,
-                    Connection {
-                        url,
-                        ..Connection::default()
-                    },
-                )?;
-            }
+            let service = chosen(request)?;
+            let webhook = self.typed_webhook(service, request)?;
+            notify::parse_body(&settings.custom_body)?;
+            self.connections.set(service.app(), webhook)?;
             self.update_config(|config| {
-                config.notifications = NotificationsConfig {
-                    verbose: request.checked("verbose"),
-                    markdown: request.checked("markdown"),
-                    tag: request.trimmed("tag"),
-                };
+                config.notifications = settings.clone();
                 Ok(())
             })?;
             Ok("Notification settings saved.".to_string())
         };
-        self.notifications_page(Some(save()))
+        let saved = save();
+        // After a mistake the page keeps what was typed: a custom body can be long.
+        self.notifications_page_with(Some(saved), settings)
     }
 
-    pub(super) fn delete_notifications(&self) -> Response {
-        let deleted = self.connections.delete(URL_APP);
-        self.notifications_page(Some(deleted.map(|()| "Apprise URL removed.".to_string())))
+    pub(super) fn delete_notifications(&self, request: &Request) -> Response {
+        let delete = || {
+            let service = chosen(request)?;
+            self.connections.delete(service.app())?;
+            Ok(format!("{} removed.", service.url_name()))
+        };
+        self.notifications_page(Some(delete()))
     }
 
-    /// Tests the form as filled in, so settings can be tried before they're saved. The URL
-    /// and tag fall back to the saved ones when they're blank.
+    /// Tests the form as filled in, so settings can be tried before they're saved. The URL,
+    /// headers and tag fall back to the saved ones when they're blank.
     pub(super) fn test_notifications(&self, request: &Request) -> Response {
-        let or = |name: &str, saved: String| {
-            Some(request.trimmed(name))
-                .filter(|value| !value.is_empty())
-                .unwrap_or(saved)
-        };
-        let notifier = Notifier {
-            url: or("apprise_url", self.apprise_url()),
-            tag: or("tag", self.config().notifications.tag.clone()),
-            markdown: request.checked("markdown"),
-            verbose: false,
-        };
+        let mut settings = self.typed_settings(request);
+        if settings.tag.is_empty() {
+            settings.tag.clone_from(&self.config().notifications.tag);
+        }
         let test = || {
-            ensure!(
-                !notifier.url.is_empty(),
-                "Enter an Apprise URL (or save one first) to test"
-            );
-            check_url(&notifier.url)?;
-            notifier.test()?;
-            Ok("Sent - check your Apprise endpoint".to_string())
+            let service = chosen(request)?;
+            let webhook = self.typed_webhook(service, request)?;
+            notifier(webhook, settings).test()?;
+            Ok(format!("Sent - check {}", service.destination()))
         };
         Response::page(&TestResult(test()))
     }
+
+    /// The settings as the form has them. Those of a service other than the one it chooses
+    /// stay as they're saved.
+    fn typed_settings(&self, request: &Request) -> NotificationsConfig {
+        let mut settings = self.config().notifications.clone();
+        let Ok(service) = chosen(request) else {
+            return settings;
+        };
+        settings.service = service;
+        settings.verbose = request.checked("verbose");
+        if service != NotificationService::Discord {
+            settings.markdown = request.checked("markdown");
+        }
+        if service == NotificationService::Apprise {
+            settings.tag = request.trimmed("tag");
+        }
+        if service == NotificationService::Custom {
+            settings.custom_body = request.trimmed("custom_body").replace("\r\n", "\n");
+            if settings.custom_body == notify::DEFAULT_BODY {
+                settings.custom_body.clear();
+            }
+        }
+        settings
+    }
+
+    /// Where the form says the service's notifications go. Neither its URL nor its headers
+    /// are ever shown, so a blank field means the saved one stays. Clearing them is what the
+    /// Remove button is for.
+    fn typed_webhook(
+        &self,
+        service: NotificationService,
+        request: &Request,
+    ) -> anyhow::Result<Connection> {
+        let mut webhook = self.webhook(service);
+        let saved_url = webhook.url.clone();
+        let name = service.url_name();
+        let url = request.trimmed(&format!("{}_url", service.app()));
+        if !url.is_empty() {
+            let valid = Url::parse(&url).is_ok_and(|url| matches!(url.scheme(), "http" | "https"));
+            ensure!(valid, "{name} must be a valid http:// or https:// URL");
+            webhook.url = url;
+        }
+        ensure!(!webhook.url.is_empty(), "{name} is required");
+        if service == NotificationService::Custom {
+            let headers = request.trimmed("custom_headers");
+            notify::parse_headers(&headers)?;
+            if !headers.is_empty() || request.checked("clear_headers") {
+                webhook.api_key = headers;
+            } else if !webhook.api_key.is_empty() {
+                // As with an app's API key, a session alone mustn't be enough to collect them.
+                ensure!(
+                    same_address(&webhook.url, &saved_url),
+                    "Enter the headers again for this URL, or tick Forget the saved headers: saved headers are only sent to the URL they were saved for."
+                );
+            }
+        }
+        Ok(webhook)
+    }
 }
 
-fn check_url(url: &str) -> anyhow::Result<()> {
-    let valid = Url::parse(url).is_ok_and(|url| matches!(url.scheme(), "http" | "https"));
-    ensure!(valid, "Apprise URL must be a valid http:// or https:// URL");
-    Ok(())
+/// The service a form is about.
+fn chosen(request: &Request) -> anyhow::Result<NotificationService> {
+    NotificationService::of(&request.field("service")).context("unknown notification service")
+}
+
+fn notifier(webhook: Connection, settings: NotificationsConfig) -> Notifier {
+    Notifier {
+        service: settings.service,
+        url: webhook.url,
+        verbose: settings.verbose,
+        markdown: settings.markdown,
+        tag: settings.tag,
+        headers: webhook.api_key,
+        body: settings.custom_body,
+    }
 }
