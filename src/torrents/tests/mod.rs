@@ -6,6 +6,7 @@ use anyhow::anyhow;
 
 use super::*;
 use crate::model::TierRole;
+use crate::qbit;
 
 mod carrying_out;
 mod classify;
@@ -34,7 +35,7 @@ fn settled(hash: &str, name: &str, category: &str) -> Torrent {
     Torrent {
         hash: hash.into(),
         name: name.into(),
-        state: "stalledUP".into(),
+        state: qbit::state("stalledUP"),
         category: category.into(),
         save_path: "/downloads".into(),
         content_path: format!("/downloads/{name}"),

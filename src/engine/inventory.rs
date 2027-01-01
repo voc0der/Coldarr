@@ -37,7 +37,7 @@ impl Engine {
 
         // These are independent backends, so fetch from all of them at once -
         // sequentially they'd add up to that many backends' worth of network latency on
-        // every plan/dashboard page load. qBittorrent is read for the downloads still in
+        // every plan/dashboard page load. The download client is read for the downloads still in
         // progress.
         let (movies, series, favorites, downloads) = thread::scope(|s| {
             let radarr = self.radarr.as_ref();
@@ -46,8 +46,7 @@ impl Engine {
             let series = sonarr.map(|app| s.spawn(|| app.fetch_series()));
             let jellyfin = self.jellyfin.as_ref();
             let favorites = jellyfin.map(|app| s.spawn(|| app.favorite_paths()));
-            let qbit = self.qbit.as_ref();
-            let downloads = qbit.map(|app| s.spawn(|| app.torrents()));
+            let downloads = self.downloader().map(|app| s.spawn(|| app.torrents()));
             (
                 movies.map(join).unwrap_or(Ok(Vec::new())),
                 series.map(join).unwrap_or(Ok(Vec::new())),
@@ -62,13 +61,14 @@ impl Engine {
         })?;
 
         let mut warnings = Vec::new();
-        // Not fatal: a plan or apply refuses on its own when qBittorrent can't be reached
+        // Not fatal: a plan or apply refuses on its own when the client can't be reached
         // (see `moves_in_flight`), and the dashboard has no use for the reservations.
         let reserved = match downloads {
             Ok(downloads) => Reservations::of(&downloads, &storage),
             Err(err) => {
                 warnings.push(format!(
-                    "Couldn't read qBittorrent's downloads, so space they're still due to write isn't held back: {err:#}"
+                    "Couldn't read {}'s downloads, so space they're still due to write isn't held back: {err:#}",
+                    self.config.torrents.client.title()
                 ));
                 Reservations::default()
             }
@@ -98,7 +98,7 @@ impl Engine {
     }
 
     /// Runs the planner over an inventory. It performs no writes. Only library tiers are
-    /// offered as sources and destinations - downloads tiers are qBittorrent's - but
+    /// offered as sources and destinations - downloads tiers are the download client's - but
     /// usage still covers every path, so a library path sharing a disk with a downloads
     /// path is planned as the one capacity pool it is.
     ///

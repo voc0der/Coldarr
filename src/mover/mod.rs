@@ -1,5 +1,5 @@
 //! Executes a move plan by asking the app that owns each item to relocate it -
-//! Radarr/Sonarr for library items, qBittorrent for downloads - so the owning
+//! Radarr/Sonarr for library items, the download client for downloads - so the owning
 //! app's database stays the source of truth. Coldarr never moves media files
 //! itself.
 //!

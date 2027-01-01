@@ -29,23 +29,24 @@ Once signed in:
   button (confirm dialog, then executes through Radarr/Sonarr) and live
   progress of the current (or most recent) apply run, auto-refreshing
   until it finishes.
-- **Downloads** (with qBittorrent connected) - the same dry run and Apply
+- **Downloads** (with a download client connected) - the same dry run and Apply
   for downloads: what moves to seed storage next, what's held back and why,
   what's done seeding, and recent moves and removals. See
   [Downloads and seeding](../configuration/downloads.md).
 - **History** - every move Coldarr has executed, with a size-verification
   check to catch a transfer a crash left half-done.
 - **Settings**:
-    - **Connections** - configure/test Radarr/Sonarr/Lidarr/Jellyfin/qBittorrent.
+    - **Connections** - configure/test Radarr/Sonarr/Lidarr/Jellyfin, and pick
+      your download client: qBittorrent, Deluge or Transmission.
     - **Storage tiers** - add/edit/delete hot and cold tiers, live per-path
       disk usage.
-    - **Downloads** (with qBittorrent connected) - settle time, label
+    - **Downloads** (with a download client connected) - settle time, label
       rules, seeding rules, and removal.
     - **Orphaned Storage** - folders on a tier path that Radarr, Sonarr,
-      Lidarr, Jellyfin, and qBittorrent no longer track, including leftovers
-      from an interrupted move, and whether each tier path is writable. With
-      qBittorrent connected, a panel compares the download folders against it
-      file by file, with a Delete button for tiers marked as not read-only.
+      Lidarr, Jellyfin, and your download client no longer track, including
+      leftovers from an interrupted move, and whether each tier path is
+      writable. With a client connected, a panel compares the download folders
+      against it file by file, with a Delete button for tiers marked as not read-only.
     - **Auth** - optional OIDC login and group access.
     - **Notifications** - an Apprise webhook for run summaries.
     - **Scheduler** - optionally run the plan, a cold-storage health check,

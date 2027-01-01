@@ -1,22 +1,44 @@
 {% extends "layout.html" %}
 {% import "icons.html" as icon %}
+{% macro is_set(secret) %}{% if !secret.is_empty() %}<span class="badge badge-ok">{{ icon::check_circle() }} set</span>{% else %}<span class="badge badge-muted">{{ icon::minus_circle() }} not set</span>{% endif %}{% endmacro %}
 {% block title %}Connections{% endblock %}
 {% block content %}
 {% include "partials/settings_subnav.html" %}
 <h1>Connections</h1>
-<p class="muted">Coldarr never moves files itself - it asks Radarr/Sonarr to relocate library items, and qBittorrent to relocate downloads. Jellyfin, if enabled, gets a refresh after moves, and anything a Jellyfin user has marked Favorite is kept on hot storage - never moved to cold, and moved back if it's already there.</p>
+<p class="muted">Coldarr never moves files itself - it asks Radarr/Sonarr to relocate library items, and your download client to relocate downloads. Jellyfin, if enabled, gets a refresh after moves, and anything a Jellyfin user has marked Favorite is kept on hot storage - never moved to cold, and moved back if it's already there.</p>
 
 {% include "partials/outcome.html" %}
 
 {% for row in rows %}
 {% let app = row.app %}
+{% if *app == client.app() %}
 <div class="card">
-  <h2 style="margin-top:0">{{ app }}</h2>
-  {% if let Some(hint) = row.hint() %}<p class="hint">{{ hint }}</p>{% endif %}
+  <h2 style="margin-top:0">Download client</h2>
+  <p class="hint">Coldarr works with the downloads of one client at a time. Pick it here, then set up its connection below.</p>
+  <form class="stacked" method="post" action="/settings/connections/download-client">
+    <div>
+      <label for="download-client">Client</label>
+      <select id="download-client" name="client">
+        {% for choice in DownloadClient::ALL %}<option value="{{ choice.app() }}" {% if choice == client %}selected{% endif %}>{{ choice.title() }}</option>{% endfor %}
+      </select>
+    </div>
+    <div class="btn-row">
+      <button type="submit" class="btn btn-primary">Save</button>
+    </div>
+  </form>
+</div>
+{% endif %}
+<div class="card">
+  <h2 style="margin-top:0">{{ app }}{% if row.unused_for.is_some() %} <span class="badge badge-muted">not in use</span>{% endif %}</h2>
+  {% if let Some(name) = row.unused_for %}
+  <p class="hint">Coldarr works with {{ name }}'s downloads, not this client's. While it's connected, the files of its downloads are never listed as orphaned storage.</p>
+  {% else if let Some(hint) = row.hint() %}
+  <p class="hint">{{ hint }}</p>
+  {% endif %}
 
   {% if row.locked %}
   <p class="hint">This connection is set via the {% for var in row.env_vars() %}{% if !loop.first %} / {% endif %}<code>{{ var }}</code>{% endfor %} environment variable(s) and can't be edited here while those are set. You can still test it below.</p>
-  <p>URL: <span class="mono">{{ row.conn.url }}</span> &nbsp; API key: {% if !row.conn.api_key.is_empty() %}<span class="badge badge-ok">{{ icon::check_circle() }} set</span>{% else %}<span class="badge badge-muted">{{ icon::minus_circle() }} not set</span>{% endif %}{% if row.uses_login() %} &nbsp; Login: {% if !row.conn.username.is_empty() %}<span class="mono">{{ row.conn.username }}</span>{% else %}<span class="badge badge-muted">{{ icon::minus_circle() }} none</span>{% endif %}{% endif %}</p>
+  <p>URL: <span class="mono">{{ row.conn.url }}</span>{% if row.takes_api_key() %} &nbsp; API key: {{ is_set(row.conn.api_key) }}{% endif %}{% if row.takes_username() %} &nbsp; Login: {% if !row.conn.username.is_empty() %}<span class="mono">{{ row.conn.username }}</span>{% else %}<span class="badge badge-muted">{{ icon::minus_circle() }} none</span>{% endif %}{% else if row.takes_password() %} &nbsp; Password: {{ is_set(row.conn.password) }}{% endif %}</p>
   <div class="btn-row">
     <button class="btn" hx-post="/settings/connections/{{ app }}/test" hx-target="#test-{{ app }}" hx-swap="innerHTML">{{ icon::connections() }} Test connection</button>
   </div>
@@ -28,25 +50,29 @@
       <label for="url-{{ app }}">URL</label>
       <input type="url" id="url-{{ app }}" name="url" placeholder="http://{{ app }}:{{ row.port() }}" value="{{ row.conn.url }}">
     </div>
+    {% if row.takes_api_key() %}
     <div>
-      <label for="key-{{ app }}">API key{% if row.uses_login() %} <span class="hint">(optional - qBittorrent 5.2+)</span>{% endif %}</label>
+      <label for="key-{{ app }}">API key{% if row.takes_password() %} <span class="hint">(optional - qBittorrent 5.2+)</span>{% endif %}</label>
       <input type="password" id="key-{{ app }}" name="api_key" placeholder="{% if !row.conn.api_key.is_empty() %}(unchanged - leave blank to keep it for this URL){% else %}API key{% endif %}">
-      {% if row.uses_login() && !row.conn.api_key.is_empty() %}
+      {% if row.takes_password() && !row.conn.api_key.is_empty() %}
       <div class="checkbox-row">
         <input type="checkbox" id="clear-key-{{ app }}" name="clear_api_key">
         <label for="clear-key-{{ app }}" style="font-weight:400">Forget the saved API key</label>
       </div>
       {% endif %}
     </div>
-    {% if row.uses_login() %}
+    {% endif %}
+    {% if row.takes_username() %}
     <div>
       <label for="user-{{ app }}">Username <span class="hint">(optional)</span></label>
       <input type="text" id="user-{{ app }}" name="username" value="{{ row.conn.username }}" autocomplete="off">
     </div>
+    {% endif %}
+    {% if row.takes_password() %}
     <div>
       <label for="pass-{{ app }}">Password</label>
       <input type="password" id="pass-{{ app }}" name="password" autocomplete="new-password" placeholder="{% if !row.conn.password.is_empty() %}(unchanged - leave blank to keep it for this URL){% else %}Password{% endif %}">
-      <p class="hint">An API key, a WebUI username and password, or neither if qBittorrent skips authentication for Coldarr's address (Options &gt; WebUI). Leave the username blank to sign in without one.</p>
+      <p class="hint">{% match *app %}{% when "deluge" %}The one Deluge's Web UI asks for. Coldarr needs Deluge 2 or later, with its Label plugin turned on (Preferences &gt; Plugins).{% when "transmission" %}Leave the username blank if Transmission doesn't ask for a login. Coldarr needs Transmission 3.00 or later.{% when _ %}An API key, a WebUI username and password, or neither if qBittorrent skips authentication for Coldarr's address (Options &gt; WebUI). Leave the username blank to sign in without one.{% endmatch %}</p>
     </div>
     {% endif %}
     {% if *app == "jellyfin" %}

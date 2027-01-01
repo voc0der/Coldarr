@@ -18,9 +18,9 @@
     <label for="domain">Used for</label>
     <select id="domain" name="domain" onchange="coldarrToggleTierFields()">
       <option value="library" {% if !tier.is_downloads() %}selected{% endif %}>Library (Radarr/Sonarr)</option>
-      <option value="downloads" {% if tier.is_downloads() %}selected{% endif %}>Downloads (qBittorrent)</option>
+      <option value="downloads" {% if tier.is_downloads() %}selected{% endif %}>Downloads ({{ nav.client }})</option>
     </select>
-    <div class="hint">A downloads tier holds qBittorrent's downloads. Hot is the drive downloads land on; cold is seed storage that finished downloads move to once they've settled.</div>
+    <div class="hint">A downloads tier holds {{ nav.client }}'s downloads. Hot is the drive downloads land on; cold is seed storage that finished downloads move to once they've settled.</div>
   </div>
   {% endif %}
 
@@ -37,7 +37,7 @@
     <label for="paths">Paths (one per line)</label>
     <textarea id="paths" name="paths" placeholder="/data/media/movies">{{ tier.paths.join("\n") }}</textarea>
     <div class="hint" id="coldarr-library-paths-hint">Must be absolute paths, and must match what Radarr/Sonarr see internally.</div>
-    <div class="hint" id="coldarr-downloads-paths-hint">Must be absolute paths, exactly as qBittorrent sees them (e.g. <code>/seed</code>), and mounted into Coldarr at those same paths. Downloads saved in a folder below one of these paths count as on this tier.</div>
+    <div class="hint" id="coldarr-downloads-paths-hint">Must be absolute paths, exactly as {{ nav.client }} sees them (e.g. <code>/seed</code>), and mounted into Coldarr at those same paths. Downloads saved in a folder below one of these paths count as on this tier.</div>
   </div>
 
   <div id="coldarr-media-field">
@@ -79,7 +79,7 @@
     <label class="radio-row"><input type="radio" name="access" value="read_only" {% if !tier.allow_deletes %}checked{% endif %} onchange="coldarrToggleTierFields()"> Read-only</label>
     <label class="radio-row"><input type="radio" name="access" value="allow_deletes" {% if tier.allow_deletes %}checked{% endif %} onchange="coldarrToggleTierFields()"> Not read-only: Coldarr may delete orphaned files here</label>
     <div class="alert alert-warn" id="coldarr-access-warning">
-      Coldarr will be able to delete files in these folders. The Orphaned Storage page offers a Delete button for anything here that qBittorrent doesn't know about, and what you delete there is gone for good. Coldarr only deletes when you click it, and the folders must also be mounted read-write into Coldarr's container.
+      Coldarr will be able to delete files in these folders. The Orphaned Storage page offers a Delete button for anything here that no connected download client knows about, and what you delete there is gone for good. Coldarr only deletes when you click it, and the folders must also be mounted read-write into Coldarr's container.
     </div>
   </fieldset>
 

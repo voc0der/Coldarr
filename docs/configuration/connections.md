@@ -1,17 +1,15 @@
 # Connections
 
-Connection info for Radarr, Sonarr, Lidarr, Jellyfin, and qBittorrent (a
-URL plus an API key or login) is **not** part of `coldarr.yaml`. It's
+Connection info for Radarr, Sonarr, Lidarr, Jellyfin, and your download
+client (a URL plus an API key or login) is **not** part of `coldarr.yaml`. It's
 stored encrypted at rest, alongside the config file, in
 `connections.enc.json` (with a random key auto-generated on first run at
 `.coldarr.key` next to it). You can set/inspect it three ways, in order of
 precedence:
 
 1. **Environment variables** - `RADARR_URL` / `RADARR_API_KEY` (and
-   `SONARR_*`, `LIDARR_*`, `JELLYFIN_*`, plus `JELLYFIN_ENABLED`), and
-   `QBITTORRENT_URL` with `QBITTORRENT_API_KEY` or
-   `QBITTORRENT_USERNAME` / `QBITTORRENT_PASSWORD`. If set, these
-   always win, regardless of what's stored - useful for infra-as-code
+   `SONARR_*`, `LIDARR_*`, `JELLYFIN_*`, plus `JELLYFIN_ENABLED`), and the
+   [download client's](#download-clients). If set, these always win, regardless of what's stored - useful for infra-as-code
    deployments that don't want to touch the GUI at all.
 2. **The web GUI's Connections page** (**Settings > Connections**) - fill in
    URL + API key, hit "Test connection" to confirm it actually works, then
@@ -30,12 +28,10 @@ Radarr and Sonarr are what Coldarr tiers. The rest are optional:
 
 - **Jellyfin** keeps Favorites on hot storage and refreshes moved items - see
   [Jellyfin](jellyfin.md).
-- **qBittorrent** turns on download tiering: finished downloads move from the
-  download drive to seed storage once they've settled, and can be removed
-  once their trackers' seeding requirements are met - see
-  [Downloads and seeding](downloads.md). It signs in with an API key
-  (qBittorrent 5.2+), a WebUI username and password, or neither, if its
-  WebUI skips authentication for Coldarr's address.
+- **qBittorrent, Deluge or Transmission** turns on download tiering: finished
+  downloads move from the download drive to seed storage once they've
+  settled, and can be removed once their trackers' seeding requirements are
+  met - see [Downloads and seeding](downloads.md).
 - **Lidarr** is only used for download tiering. Coldarr doesn't move music
   libraries; it asks Lidarr whether a music download has been imported before
   moving that download.
@@ -45,6 +41,24 @@ casual exposure (pasted into a support thread, an accidentally-committed
 volume backup) - not against an attacker who already has read access to
 the container/filesystem, since the key lives right next to the
 ciphertext on the same volume.
+
+## Download clients
+
+Coldarr works with the downloads of one client at a time: the one picked
+under **Download client** on the Connections page, or as `torrents.client` in
+`coldarr.yaml`. It's qBittorrent unless you change it.
+
+| Client | URL | Signs in with | Environment variables |
+| --- | --- | --- | --- |
+| qBittorrent | Its WebUI, such as `http://qbittorrent:8080` | An API key (qBittorrent 5.2+), a WebUI username and password, or neither, if its WebUI skips authentication for Coldarr's address | `QBITTORRENT_URL`, `QBITTORRENT_API_KEY`, `QBITTORRENT_USERNAME`, `QBITTORRENT_PASSWORD` |
+| Deluge | Its Web UI, such as `http://deluge:8112` - not the daemon's port, 58846 | The Web UI's password | `DELUGE_URL`, `DELUGE_PASSWORD` |
+| Transmission | `http://transmission:9091` | A username and password, or neither, if it doesn't ask for them | `TRANSMISSION_URL`, `TRANSMISSION_USERNAME`, `TRANSMISSION_PASSWORD` |
+
+Deluge has to be version 2 or later with its **Label** plugin turned on, and
+Transmission 3.00 or later. **Test connection** checks for both. If the
+Deluge Web UI isn't connected to its daemon, Coldarr connects it. If
+Transmission only accepts certain addresses or host names (its RPC
+whitelists), add Coldarr's address and the host name in its URL.
 
 ## External URLs
 

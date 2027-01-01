@@ -4,11 +4,12 @@
 # entirely and configure tiers through the web GUI - `coldarr serve`
 # creates one for you as you go).
 #
-# Connection info (Radarr, Sonarr, Lidarr, Jellyfin, qBittorrent) does NOT
+# Connection info (Radarr, Sonarr, Lidarr, Jellyfin, download client) does NOT
 # live here - it's stored encrypted, separately, via the GUI's Connections
 # page, the `coldarr connections set` CLI command, or RADARR_URL/
-# RADARR_API_KEY (SONARR_*, LIDARR_*, JELLYFIN_*, QBITTORRENT_*) environment
-# variables, which always take precedence over whatever is stored.
+# RADARR_API_KEY (SONARR_*, LIDARR_*, JELLYFIN_*, QBITTORRENT_*, DELUGE_*,
+# TRANSMISSION_*) environment variables, which always take precedence over
+# whatever is stored.
 #
 # Values in this file can still reference environment variables, e.g.
 # ${SOME_VAR}, for anything below.
@@ -99,11 +100,11 @@ policy:
 history:
   path: ./coldarr-history.json
 
-# Optional download tiering, with qBittorrent connected: finished downloads
-# move from the download drive to seed storage once they've settled, and
-# can be removed once their trackers' seeding requirements are met. Add two
-# tiers with `domain: downloads` - mounted into Coldarr at the same paths
-# qBittorrent uses - and uncomment below. See the docs' "Downloads and
+# Optional download tiering, with qBittorrent, Deluge or Transmission
+# connected: finished downloads move from the download drive to seed storage
+# once they've settled, and can be removed once their trackers' seeding
+# requirements are met. Add two tiers with `domain: downloads` - mounted into
+# Coldarr at the same paths the client uses - and uncomment below. See the docs' "Downloads and
 # seeding" page.
 #
 #  - name: download-ssd        # (under tiers:)
@@ -120,6 +121,7 @@ history:
 #    require_mount: true
 #
 # torrents:
+#   client: qbittorrent        # or deluge, or transmission
 #   settle_days: 3
 #   seed_label: seed           # given only once a move has landed
 #   labels:                    # labels with no rule are left alone

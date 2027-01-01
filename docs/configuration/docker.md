@@ -111,6 +111,17 @@ container.
     WebUI skips authentication for Coldarr's address; otherwise set an API key
     (qBittorrent 5.2+) or a username and password.
 
+`DELUGE_URL` / `DELUGE_PASSWORD`
+:   Deluge connection overrides: its Web UI's address and password.
+
+`TRANSMISSION_URL` / `TRANSMISSION_USERNAME` / `TRANSMISSION_PASSWORD`
+:   Transmission connection overrides. The URL alone is enough when Transmission
+    doesn't ask for a login.
+
+These connect a client; which one Coldarr uses is set on the Connections page
+or as `torrents.client` in `coldarr.yaml` - see
+[Download clients](connections.md#download-clients).
+
 ### Move timing
 
 `COLDARR_SETTLE_CHECK_INTERVAL` / `COLDARR_SETTLE_STABLE_CHECKS` / `COLDARR_SETTLE_MAX_WAIT`
@@ -134,10 +145,10 @@ internally* - Coldarr compares its own disk checks and the root folder
 paths the Arr APIs report as literal strings, so a mismatched mount looks
 like a misplaced or unavailable path.
 
-Downloads tiers follow the same rule with qBittorrent: mount the download
-drive and seed storage at the *same paths qBittorrent uses* (if it saves to
-`/downloads` and seeds from `/seed`, so does Coldarr). Coldarr spots a
-download folder mounted from the wrong drive - qBittorrent lists finished
+Downloads tiers follow the same rule with your download client: mount the
+download drive and seed storage at the *same paths the client uses* (if it
+saves to `/downloads` and seeds from `/seed`, so does Coldarr). Coldarr spots
+a download folder mounted from the wrong drive - the client lists finished
 downloads there that Coldarr can't see - and won't move anything to or from
 it. Read-only mounts are fine, unless you mark a downloads tier as not
 read-only to delete orphaned files in it: then that folder has to be mounted

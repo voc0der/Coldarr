@@ -125,7 +125,7 @@ impl Server {
 
     /// Takes the mover lock for an apply, if it's safe to start one. The lock only keeps out
     /// another Coldarr apply and goes away with Coldarr's process, while moves already handed
-    /// to Radarr/Sonarr or qBittorrent keep copying on their own; asking them is what keeps a
+    /// to Radarr/Sonarr or the download client keep copying on their own; asking them is what keeps a
     /// new run from starting on top of an earlier one's after a crash or restart. A failed
     /// check refuses rather than assuming idle.
     pub(super) fn begin_apply(&self, engine: &Engine) -> anyhow::Result<Lock> {

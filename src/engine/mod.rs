@@ -16,9 +16,10 @@ use std::time::Duration;
 use anyhow::Context as _;
 
 use crate::arrapi::{LidarrClient, RadarrClient, SonarrClient};
-use crate::config::Config;
+use crate::config::{Config, DownloadClient};
 use crate::conncheck;
 use crate::cutoffcache;
+use crate::downloader::Downloader;
 use crate::env;
 use crate::history::{self, DownloadLog};
 use crate::importcache;
@@ -26,7 +27,6 @@ use crate::jellyfin;
 use crate::model::{TierDomain, tiers_in};
 use crate::mover;
 use crate::paths;
-use crate::qbit;
 use crate::secrets::{self, Source};
 use crate::time::parse_duration;
 use crate::trackercache;
@@ -41,11 +41,13 @@ pub struct Engine {
     pub config: Arc<Config>,
     pub radarr: Option<Arc<RadarrClient>>,
     pub sonarr: Option<Arc<SonarrClient>>,
-    /// Lidarr and qBittorrent are only used for download tiers: Coldarr doesn't tier
-    /// music libraries, and asks Lidarr only whether it has imported a music
+    /// Lidarr and the download clients are only used for download tiers: Coldarr doesn't
+    /// tier music libraries, and asks Lidarr only whether it has imported a music
     /// download.
     pub lidarr: Option<Arc<LidarrClient>>,
-    pub qbit: Option<Arc<qbit::Client>>,
+    /// Every download client that's connected. Coldarr works with the one the settings name
+    /// (see [`Engine::downloader`]); the others only tell it which files they're using.
+    pub downloaders: Vec<Arc<dyn Downloader>>,
     /// `None` when Jellyfin isn't configured, or is switched off.
     pub jellyfin: Option<Arc<jellyfin::Client>>,
     pub history: Arc<history::Store>,
@@ -59,7 +61,7 @@ pub struct Engine {
     /// Remembers which downloads an *arr app has confirmed importing (see
     /// [`importcache`]) - asked once per download, never again once confirmed.
     pub imports: importcache::Store,
-    /// Records what Coldarr has had qBittorrent do - moves, relabels, removals.
+    /// Records what Coldarr has had the download client do - moves, relabels, removals.
     pub download_log: Arc<DownloadLog>,
     /// Remembers each download's tracker hosts (see [`trackercache`]) - read on every
     /// downloads inventory, but only ever refreshed by [`Engine::scan_trackers`].
@@ -86,7 +88,12 @@ impl Engine {
             radarr: connection("radarr").map(|c| Arc::new(RadarrClient::new(&c.url, &c.api_key))),
             sonarr: connection("sonarr").map(|c| Arc::new(SonarrClient::new(&c.url, &c.api_key))),
             lidarr: connection("lidarr").map(|c| Arc::new(LidarrClient::new(&c.url, &c.api_key))),
-            qbit: connection("qbittorrent").map(|c| Arc::new(conncheck::qbit_client(&c))),
+            downloaders: DownloadClient::ALL
+                .into_iter()
+                .filter_map(|client| {
+                    conncheck::downloader(client.app(), &connection(client.app())?)
+                })
+                .collect(),
             jellyfin: connection("jellyfin").filter(|c| c.enabled).map(|c| {
                 let mut client = jellyfin::Client::new(&c.url, &c.api_key);
                 // How long Jellyfin takes to surface a moved item depends on its own
@@ -154,13 +161,20 @@ impl Engine {
         }
     }
 
-    /// Whether Coldarr tiers downloads at all: a qBittorrent connection, and at least
-    /// one downloads tier to manage.
-    pub fn downloads_enabled(&self) -> bool {
-        self.qbit.is_some() && !tiers_in(&self.config.tiers, &TierDomain::Downloads).is_empty()
+    /// The download client whose downloads Coldarr tiers, if it's connected.
+    pub fn downloader(&self) -> Option<&Arc<dyn Downloader>> {
+        let name = self.config.torrents.client.title();
+        self.downloaders.iter().find(|d| d.name() == name)
     }
 
-    /// Checks every app that may still be moving data - Radarr/Sonarr and qBittorrent -
+    /// Whether Coldarr tiers downloads at all: a connected download client, and at least
+    /// one downloads tier to manage.
+    pub fn downloads_enabled(&self) -> bool {
+        self.downloader().is_some()
+            && !tiers_in(&self.config.tiers, &TierDomain::Downloads).is_empty()
+    }
+
+    /// Checks every app that may still be moving data - Radarr/Sonarr and the download client -
     /// and is what every plan and apply gates on, library and downloads alike: a move
     /// in one domain can be filling the disk the other is about to measure. `Some`
     /// says what's still moving.

@@ -1,7 +1,9 @@
+use std::collections::HashSet;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use super::*;
+use crate::downloader::Activity;
 use crate::testserver::{Reply, Request, Server};
 use crate::time::Time;
 
@@ -258,7 +260,7 @@ fn unusable_answers_are_errors() {
         code(c.set_location(&hashes(&["a"]), "/seed").unwrap_err()),
         Some(500)
     );
-    assert!(c.categories().is_err() && c.tags().is_err());
+    assert!(c.labels().is_err());
     let c = client(&broken.url, "", "u", "p");
     assert_eq!(code(c.version().unwrap_err()), Some(500));
 }
@@ -302,7 +304,7 @@ fn torrents_are_normalized() {
         Torrent {
             hash: "abcdef".into(),
             name: "Movie.2020".into(),
-            state: "stalledUP".into(),
+            state: state("stalledUP"),
             category: "movies".into(),
             tags: vec!["seed".into(), "transfer".into()],
             save_path: "/downloads".into(),
@@ -340,17 +342,27 @@ fn torrents_by_hash() {
 fn labels_trackers_and_files() {
     let fake = FakeQbit::open("[]");
     let c = fake.client("", "", "");
-    let categories = c.categories().unwrap();
-    assert_eq!(categories.len(), 2);
-    assert_eq!(categories["movies"].save_path, "/downloads/movies");
-    assert_eq!(c.tags().unwrap(), ["transfer", "prowlarr"]);
+    let label = |name: &str, kind| Label {
+        name: name.into(),
+        kind,
+    };
+    let want = [
+        label("movies", LabelKind::Category),
+        label("seed", LabelKind::Category),
+        label("transfer", LabelKind::Tag),
+        label("prowlarr", LabelKind::Tag),
+    ];
+    assert_eq!(c.labels().unwrap(), want);
 
     let hosts = c.tracker_hosts("abc").unwrap();
     assert_eq!(hosts, ["tracker.example.org", "backup.example.net"]);
-    assert_eq!(c.file_names("loose").unwrap(), ["a.mkv", "extras/b.srt"]);
+    assert_eq!(
+        c.file_names("loose").unwrap(),
+        ["a.mkv", "extras/b.srt", ""]
+    );
     let err = c.tracker_hosts("gone").unwrap_err();
     assert!(is_not_found(&err));
-    assert!(format!("{err:#}").ends_with(": qbittorrent: torrent not found"));
+    assert!(format!("{err:#}").ends_with(": qBittorrent: torrent not found"));
     assert!(is_not_found(&c.file_names("gone").unwrap_err()));
     assert!(!is_not_found(&anyhow!("something else")));
 }
@@ -361,32 +373,27 @@ fn writes() {
     let c = fake.client("", "admin", "secret");
     let (one, two) = (hashes(&["a"]), hashes(&["a", "b"]));
     c.set_location(&two, "/seed/movies").unwrap();
-    c.create_category("seed").unwrap();
-    c.set_category(&one, "seed").unwrap();
-    c.set_auto_management(&one, false).unwrap();
+    c.set_label(&one, "seed").unwrap();
+    c.disable_auto_management(&one).unwrap();
     c.delete(&two, true).unwrap();
-    let e = c.set_category(&one, "missing").unwrap_err();
+    let e = c.set_label(&one, "missing").unwrap_err();
     assert_eq!(e.downcast_ref::<StatusError>().unwrap().code, 409);
 
-    let sent: Vec<_> = fake.server.requests()[1..]
-        .iter()
-        .map(|r| {
-            (
-                r.method.clone(),
-                r.path.replace("/api/v2/torrents/", ""),
-                r.text(),
-            )
-        })
+    let sent = fake.server.requests().into_iter().skip(1);
+    let sent: Vec<_> = sent
+        .filter(|r| r.method == "POST")
+        .map(|r| (r.path.replace("/api/v2/torrents/", ""), r.text()))
         .collect();
-    let post = |path: &str, form: &str| ("POST".to_string(), path.to_string(), form.to_string());
+    let post = |path: &str, form: &str| (path.to_string(), form.to_string());
     assert_eq!(
         sent,
         [
             post("setLocation", "hashes=a%7Cb&location=%2Fseed%2Fmovies"),
-            post("createCategory", "category=seed&savePath="),
             post("setCategory", "hashes=a&category=seed"),
             post("setAutoManagement", "hashes=a&enable=false"),
             post("delete", "hashes=a%7Cb&deleteFiles=true"),
+            // One it doesn't have is created first, with no save path of its own.
+            post("createCategory", "category=missing&savePath="),
             post("setCategory", "hashes=a&category=missing"),
         ]
     );
@@ -394,47 +401,31 @@ fn writes() {
 
 #[test]
 fn states() {
-    for state in [
-        "moving",
-        "checkingUP",
-        "checkingDL",
-        "checkingResumeData",
-        "allocating",
+    for (name, activity) in [
+        ("moving", Activity::Moving),
+        ("checkingUP", Activity::Checking),
+        ("checkingDL", Activity::Checking),
+        ("checkingResumeData", Activity::Checking),
+        ("allocating", Activity::Allocating),
+        ("uploading", Activity::Seeding),
+        ("stalledUP", Activity::Seeding),
+        ("queuedUP", Activity::Seeding),
+        ("forcedUP", Activity::Seeding),
+        ("pausedUP", Activity::Seeding),
+        ("stoppedUP", Activity::Seeding),
+        ("error", Activity::Errored),
+        ("missingFiles", Activity::Errored),
+        ("downloading", Activity::Other),
+        ("somethingNew", Activity::Other),
     ] {
-        assert!(in_flight(state), "{state}");
-        assert!(!seeding(state), "{state}");
+        let got = state(name);
+        assert_eq!(got.activity, activity, "{name}");
+        assert_eq!(got.to_string(), name);
+        let stopped = matches!(name, "pausedUP" | "stoppedUP");
+        assert_eq!(got.stopped, stopped, "{name}");
+        let busy = ["moving", "checking", "allocating"];
+        let in_flight = busy.iter().any(|busy| name.starts_with(busy));
+        assert_eq!(got.in_flight(), in_flight, "{name}");
     }
-    for state in [
-        "uploading",
-        "stalledUP",
-        "queuedUP",
-        "forcedUP",
-        "pausedUP",
-        "stoppedUP",
-    ] {
-        assert!(seeding(state), "{state}");
-        assert!(!in_flight(state), "{state}");
-    }
-    for state in ["downloading", "error", "somethingNew"] {
-        assert!(!in_flight(state) && !seeding(state), "{state}");
-    }
-    assert!(errored("error") && errored("missingFiles") && !errored("stalledUP"));
-    assert!(paused("stoppedDL") && paused("pausedUP") && !paused("stalledDL"));
-}
-
-#[test]
-fn tracker_hosts_from_urls() {
-    for (raw, want) in [
-        (
-            "https://tracker.example.org/announce/abc",
-            "tracker.example.org",
-        ),
-        ("udp://OPEN.Tracker.net:6969", "open.tracker.net"),
-        ("** [LSD] **", ""),
-        ("", ""),
-        ("no scheme here", ""),
-        ("http://[::1]:8080/announce", "::1"),
-    ] {
-        assert_eq!(tracker_host(raw), want, "{raw}");
-    }
+    assert!(state("stoppedDL").stopped && state("pausedDL").stopped);
 }

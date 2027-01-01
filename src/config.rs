@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize, Serializer};
 
 use crate::model::{MediaType, Tier, TierDomain, TierRole, text_enum};
 use crate::scheduler::{self, Schedule, Unit, Weekday};
-use crate::{env, fsutil, logf};
+use crate::{deluge, env, fsutil, logf, qbit, transmission};
 
 /// Reads a field that may be written as null (an empty `key:`), which means the
 /// same as leaving it out.
@@ -175,7 +175,7 @@ pub struct SchedulerConfig {
     #[serde(deserialize_with = "null_default")]
     pub run_torrent_plan: Schedule,
     /// Refreshes [`crate::trackercache`] - which trackers each download announces
-    /// to, one qBittorrent request per download not yet known - so seeding
+    /// to, one request per download not yet known - so seeding
     /// requirements can be worked out. Never done on a page view, for the same
     /// reason as `scan_cutoffs`.
     #[serde(deserialize_with = "null_default")]
@@ -195,25 +195,72 @@ pub struct AuthConfig {
     pub oidc: OidcAuthConfig,
 }
 
-/// Download tiering: when Coldarr moves a finished qBittorrent download from the
-/// download drive to seed storage, and which downloads it acts on at all. It does
-/// nothing until qBittorrent is connected and downloads tiers exist.
+/// A download client Coldarr can tier the downloads of.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DownloadClient {
+    #[default]
+    Qbittorrent,
+    Deluge,
+    Transmission,
+}
+
+impl DownloadClient {
+    pub const ALL: [DownloadClient; 3] = [Self::Qbittorrent, Self::Deluge, Self::Transmission];
+
+    /// The client's connection, among [`crate::conncheck::APPS`].
+    pub fn app(self) -> &'static str {
+        match self {
+            Self::Qbittorrent => "qbittorrent",
+            Self::Deluge => "deluge",
+            Self::Transmission => "transmission",
+        }
+    }
+
+    /// The client's name, as its makers spell it.
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::Qbittorrent => qbit::NAME,
+            Self::Deluge => deluge::NAME,
+            Self::Transmission => transmission::NAME,
+        }
+    }
+
+    /// The client whose connection `app` is, if it's one's.
+    pub fn of(app: &str) -> Option<DownloadClient> {
+        Self::ALL.into_iter().find(|client| client.app() == app)
+    }
+
+    fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+/// Download tiering: when Coldarr moves a finished download from the download drive to
+/// seed storage, and which downloads it acts on at all. It does nothing until the download
+/// client is connected and downloads tiers exist.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct TorrentsConfig {
+    /// Which client the downloads are in - one at a time. Defaults to qBittorrent.
+    #[serde(
+        deserialize_with = "null_default",
+        skip_serializing_if = "DownloadClient::is_default"
+    )]
+    pub client: DownloadClient,
     /// How long a finished download stays on the download drive before it moves -
     /// time for Radarr/Sonarr/Lidarr to import it, and for anything else to
     /// finish reading it. Defaults to 3.
     #[serde(deserialize_with = "int")]
     pub settle_days: i64,
-    /// The category a download is given once it has landed on seed storage - never
+    /// The label a download is given once it has landed on seed storage - never
     /// before, so a move that fails part way never leaves a download labeled as
-    /// archived while its data is still on the download drive. Defaults to
-    /// "seed".
+    /// archived while its data is still on the download drive. In qBittorrent it's the
+    /// category. Defaults to "seed".
     #[serde(deserialize_with = "null_default")]
     pub seed_label: String,
-    /// Lets Coldarr switch off Automatic Torrent Management for a download it's
-    /// about to move. A managed download's location follows its category, so
+    /// Lets Coldarr switch off qBittorrent's Automatic Torrent Management for a download
+    /// it's about to move. A managed download's location follows its category, so
     /// qBittorrent would undo the move; without this, such downloads are held
     /// back and listed instead.
     #[serde(
@@ -221,10 +268,9 @@ pub struct TorrentsConfig {
         skip_serializing_if = "std::ops::Not::not"
     )]
     pub allow_disabling_auto_tmm: bool,
-    /// What Coldarr does with downloads carrying each of qBittorrent's categories
-    /// and tags. A label with no rule is left alone, so a category added in
-    /// qBittorrent next month is never acted on until someone decides it should
-    /// be.
+    /// What Coldarr does with downloads carrying each of the client's labels -
+    /// qBittorrent's categories and tags. One with no rule is left alone, so a label
+    /// added next month is never acted on until someone decides it should be.
     #[serde(
         deserialize_with = "null_default",
         skip_serializing_if = "Vec::is_empty"
@@ -249,7 +295,7 @@ text_enum! {
         /// from `Remove` on purpose: turning removal on should show what it would
         /// do before it does any of it.
         Report = "report",
-        /// Removes them from qBittorrent, with their files.
+        /// Removes them from the download client, with their files.
         Remove = "remove",
     }
 }
@@ -437,6 +483,18 @@ impl TorrentsConfig {
         ensure!(
             self.seed_label.trim() == self.seed_label,
             "torrents.seed_label must not start or end with spaces, got {:?}",
+            self.seed_label
+        );
+        // What each client won't take as a label, it says only once Coldarr gives it one.
+        let allowed = |c: char| matches!(c, 'a'..='z' | '0'..='9' | '_' | '-' | '.');
+        ensure!(
+            self.client != DownloadClient::Deluge || self.seed_label.chars().all(allowed),
+            "torrents.seed_label: Deluge's labels can only have lower-case letters, digits, dots, dashes and underscores, got {:?}",
+            self.seed_label
+        );
+        ensure!(
+            self.client != DownloadClient::Transmission || !self.seed_label.contains(','),
+            "torrents.seed_label: Transmission's labels can't have commas, got {:?}",
             self.seed_label
         );
         let mut seen = HashSet::new();
@@ -1321,6 +1379,37 @@ tiers:
     }
 
     #[test]
+    fn the_download_client_is_qbittorrent_unless_it_says() {
+        let client = |text: &str| {
+            let cfg = Config::parse(&format!("torrents: {{{text}}}\n"))?;
+            cfg.validate(false)?;
+            anyhow::Ok(cfg.torrents.client)
+        };
+        for text in ["", "client:", "client: qbittorrent"] {
+            assert_eq!(client(text).unwrap(), DownloadClient::Qbittorrent, "{text}");
+        }
+        for wanted in DownloadClient::ALL {
+            let text = format!("client: {}", wanted.app());
+            assert_eq!(client(&text).unwrap(), wanted);
+            assert_eq!(DownloadClient::of(wanted.app()), Some(wanted));
+        }
+        let err = format!("{:#}", client("client: utorrent").unwrap_err());
+        assert!(
+            err.contains("utorrent") && err.contains("transmission"),
+            "{err}"
+        );
+
+        // It's only written down when it isn't the default.
+        let written = |client| {
+            let mut cfg = Config::with_defaults();
+            cfg.torrents.client = client;
+            serde_saphyr::to_string(&cfg).unwrap()
+        };
+        assert!(!written(DownloadClient::Qbittorrent).contains("client:"));
+        assert!(written(DownloadClient::Transmission).contains("client: transmission"));
+    }
+
+    #[test]
     fn torrent_settings() {
         let ok = torrents();
         ok.validate().unwrap();
@@ -1333,6 +1422,14 @@ tiers:
             (
                 |c| c.seed_label = " seed".into(),
                 "seed_label must not start or end with spaces",
+            ),
+            (
+                |c| (c.client, c.seed_label) = (DownloadClient::Deluge, "Seed".into()),
+                "Deluge's labels can only have lower-case letters",
+            ),
+            (
+                |c| (c.client, c.seed_label) = (DownloadClient::Transmission, "a,b".into()),
+                "Transmission's labels can't have commas",
             ),
             (|c| c.labels[0].label.clear(), "non-empty name"),
             (

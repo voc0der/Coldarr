@@ -2,12 +2,12 @@ use std::collections::{BTreeMap, HashMap};
 
 use super::Storage;
 use crate::diskusage::{self, UsageMap};
+use crate::downloader::Torrent;
 use crate::model::Tier;
 use crate::paths;
-use crate::qbit::{self, Torrent};
 
 /// Per usable tier path, how many more bytes downloads still in progress will write to
-/// its disk: qBittorrent's amount left, for every incomplete download that isn't paused
+/// its disk: the client's amount left, for every incomplete download that isn't paused
 /// or errored. Neither planner can see that space being claimed until it already has
 /// been, so it's held back up front instead. A download is attributed to a disk by where
 /// its data is (or, if that doesn't exist yet, where it's going); one Coldarr can't place
@@ -20,7 +20,7 @@ impl Reservations {
         let mut by_device: HashMap<u64, i64> = HashMap::new();
         let mut by_path: HashMap<&str, i64> = HashMap::new();
         for t in downloads {
-            let stopped = qbit::paused(&t.state) || qbit::errored(&t.state);
+            let stopped = t.state.stopped || t.state.errored();
             if t.complete() || t.amount_left <= 0 || stopped {
                 continue;
             }

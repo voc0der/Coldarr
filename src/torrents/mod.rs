@@ -1,12 +1,12 @@
-//! Decides what Coldarr does with each qBittorrent download: which ones it
+//! Decides what Coldarr does with each download: which ones it
 //! manages at all, which have settled long enough to move from the download drive
 //! to seed storage, and what holds the rest back. Like [`crate::scoring`] it makes
-//! decisions and touches nothing - qBittorrent does every move - but there's no
+//! decisions and touches nothing - the download client does every move - but there's no
 //! score: whether a download moves is a matter of rules, not ranking.
 //!
-//! A download's state comes from where qBittorrent says it is - which tier its
+//! A download's state comes from where the client says it is - which tier its
 //! save path sits under - never from its labels. The seed label is applied only
-//! after a move has landed, as a courtesy to whoever looks at qBittorrent, so a
+//! after a move has landed, as a courtesy to whoever looks at the client, so a
 //! move that fails part way can never leave a download labeled as archived while
 //! its data is still on the download drive.
 
@@ -21,10 +21,10 @@ mod tests;
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
-use crate::config::{LabelAction, LabelRule, TorrentsConfig};
+use crate::config::{DownloadClient, LabelAction, LabelRule, TorrentsConfig};
+use crate::downloader::{Activity, Torrent};
 use crate::model::{Tier, TierDomain, tiers_in};
 use crate::paths;
-use crate::qbit::{self, Torrent};
 use crate::time::{Time, days};
 use crate::trackercache;
 
@@ -42,7 +42,7 @@ pub enum State {
     /// its labels say to move it. Its bytes still count toward each drive's usage,
     /// which comes from the filesystem.
     Ignored,
-    /// Still downloading, being moved or checked by qBittorrent, errored, or in an
+    /// Still downloading, being moved or checked by its client, errored, or in an
     /// *arr app's queue. Never moved while so.
     Active,
     /// Finished, on the download drive, sitting out the settle time before it
@@ -85,7 +85,7 @@ pub struct Input<'a> {
     /// seeding requirement.
     pub trackers: &'a trackercache::Snapshot,
     /// Whether something exists at a path, as Coldarr sees the disk - which isn't
-    /// necessarily how qBittorrent does, if someone mounted a drive somewhere
+    /// necessarily how the download client does, if someone mounted a drive somewhere
     /// else.
     pub exists: &'a dyn Fn(&str) -> anyhow::Result<bool>,
     pub now: Time,
@@ -113,13 +113,13 @@ pub enum Imports {
     Missing(String),
 }
 
-/// One qBittorrent torrent with what Coldarr makes of it.
+/// One torrent with what Coldarr makes of it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Download {
     pub torrent: Torrent,
     /// `None` for a download outside every downloads tier.
     pub place: Option<Place>,
-    /// Coldarr's; qBittorrent's own state is `torrent.state`.
+    /// Coldarr's; the client's own state is `torrent.state`.
     pub state: State,
     /// Why the download is in its state, for the Downloads page. Empty where the
     /// state says it all.
@@ -131,7 +131,7 @@ pub struct Download {
     /// imported it before it moves.
     imported_by: Vec<String>,
     /// When the download will have sat finished for the settle time; zero when
-    /// qBittorrent doesn't say when it finished.
+    /// the client doesn't say when it finished.
     pub settled_at: Time,
     /// Marks a download already on seed storage that still has a download label
     /// rather than the seed label - left by a move whose relabel never ran
@@ -211,10 +211,15 @@ impl Download {
                 let reason = format!("labeled {label:?}, which Coldarr leaves alone");
                 return (State::Ignored, reason);
             }
-            Labels::NoRule => return (State::Ignored, unmapped_reason(&self.torrent)),
+            Labels::NoRule => {
+                return (
+                    State::Ignored,
+                    unmapped_reason(&self.torrent, config.client),
+                );
+            }
             Labels::Move { imported_by } => self.imported_by = imported_by,
         }
-        if let Some(reason) = active_reason(&self.torrent, input.queued) {
+        if let Some(reason) = active_reason(&self.torrent, config.client.title(), input.queued) {
             return (State::Active, reason);
         }
 
@@ -226,7 +231,7 @@ impl Download {
         }
 
         if tier.is_cold() {
-            if self.torrent.category == config.seed_label {
+            if has_seed_label(&self.torrent, config) {
                 return (State::Parked, String::new());
             }
             let reason = match self.obstacle(input) {
@@ -243,7 +248,7 @@ impl Download {
         if self.settled_at.is_zero() {
             return (
                 State::Held,
-                "qBittorrent doesn't say when it finished".into(),
+                format!("{} doesn't say when it finished", config.client.title()),
             );
         }
         if input.now < self.settled_at {
@@ -258,7 +263,8 @@ impl Download {
             Ok(false) => (
                 State::Held,
                 format!(
-                    "Coldarr can't see it at {content} - is {path} mounted into Coldarr at the same path qBittorrent uses?"
+                    "Coldarr can't see it at {content} - is {path} mounted into Coldarr at the same path {} uses?",
+                    config.client.title()
                 ),
             ),
             Ok(true) => (State::Ready, String::new()),
@@ -336,9 +342,9 @@ enum Labels {
     Move { imported_by: Vec<String> },
 }
 
-/// Applies the label rules to a download's category and tags. An ignore rule wins
+/// Applies the label rules to a download's labels. An ignore rule wins
 /// over any move rule - "never touch" means never - and a download with no label
-/// that has a rule is left alone, so a category created next month is never acted
+/// that has a rule is left alone, so a label created next month is never acted
 /// on until someone says it should be. The seed label is always a move label: it's
 /// the one Coldarr gives downloads on seed storage.
 fn match_labels(torrent: &Torrent, config: &TorrentsConfig) -> Labels {
@@ -373,10 +379,21 @@ fn match_labels(torrent: &Torrent, config: &TorrentsConfig) -> Labels {
     }
 }
 
-fn unmapped_reason(torrent: &Torrent) -> String {
+/// Whether a download has the seed label already, where giving it one puts it.
+fn has_seed_label(torrent: &Torrent, config: &TorrentsConfig) -> bool {
+    match config.client {
+        DownloadClient::Transmission => torrent.tags.contains(&config.seed_label),
+        _ => torrent.category == config.seed_label,
+    }
+}
+
+fn unmapped_reason(torrent: &Torrent, client: DownloadClient) -> String {
     let labels = torrent.labels();
     if labels.is_empty() {
-        return "no category or tag".into();
+        return match client {
+            DownloadClient::Qbittorrent => "no category or tag".into(),
+            DownloadClient::Deluge | DownloadClient::Transmission => "no label".into(),
+        };
     }
     let quoted: Vec<String> = labels.iter().map(|label| format!("{label:?}")).collect();
     format!("no rule for {}", quoted.join(", "))
@@ -384,19 +401,18 @@ fn unmapped_reason(torrent: &Torrent) -> String {
 
 /// Why the download is busy, if it is - anything that means it must not be touched
 /// right now.
-fn active_reason(torrent: &Torrent, queued: &HashMap<String, String>) -> Option<String> {
-    let state = torrent.state.as_str();
-    if state == "moving" {
-        return Some("qBittorrent is moving it".into());
-    }
-    if state == "allocating" {
-        return Some("qBittorrent is allocating its files".into());
-    }
-    if qbit::in_flight(state) {
-        return Some("qBittorrent is checking it".into());
-    }
-    if qbit::errored(state) {
-        return Some(format!("qBittorrent reports {state}"));
+fn active_reason(
+    torrent: &Torrent,
+    client: &str,
+    queued: &HashMap<String, String>,
+) -> Option<String> {
+    let state = &torrent.state;
+    match state.activity {
+        Activity::Moving => return Some(format!("{client} is moving it")),
+        Activity::Allocating => return Some(format!("{client} is allocating its files")),
+        Activity::Checking => return Some(format!("{client} is checking it")),
+        Activity::Errored => return Some(format!("{client} reports {state}")),
+        Activity::Seeding | Activity::Other => {}
     }
     if !torrent.complete() {
         return Some(format!(
@@ -404,16 +420,19 @@ fn active_reason(torrent: &Torrent, queued: &HashMap<String, String>) -> Option<
             torrent.progress * 100.0
         ));
     }
-    if !qbit::seeding(state) {
+    if !state.seeding() {
         // A complete download in a state this version doesn't know: leave it alone
         // rather than guess what the state means.
-        return Some(format!("in a state Coldarr doesn't recognize ({state:?})"));
+        return Some(format!(
+            "in a state Coldarr doesn't recognize ({:?})",
+            state.name
+        ));
     }
     let app = queued.get(&torrent.hash.to_uppercase())?;
     Some(format!("still in {}'s queue", app_name(app)))
 }
 
-/// When the download will have been finished for `settle_days`. qBittorrent's
+/// When the download will have been finished for `settle_days`. The client's
 /// completion time is the clock that counts; failing that, time spent seeding is a
 /// lower bound on time since finishing, so it errs toward waiting longer. Zero when
 /// neither is known.

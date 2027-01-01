@@ -24,8 +24,13 @@ use crate::torrents::{HeldRemoval, MoveEntry, Plan, Relabel, Removal, State};
 /// How much of the downloads' history the page shows.
 const RECENT_EVENTS: usize = 20;
 
-pub(super) const NOT_SET_UP: &str =
-    "download tiering needs qBittorrent connected and at least one downloads tier";
+/// Why there are no downloads to work with.
+pub(super) fn not_set_up(engine: &Engine) -> anyhow::Error {
+    anyhow!(
+        "download tiering needs {} connected and at least one downloads tier",
+        engine.config.torrents.client.title()
+    )
+}
 
 #[derive(Template)]
 #[template(path = "downloads.html")]
@@ -142,7 +147,7 @@ impl Server {
         let start = || {
             let engine = self.engine()?;
             if !engine.downloads_enabled() {
-                bail!(NOT_SET_UP);
+                bail!(not_set_up(&engine));
             }
             let inventory = engine.build_downloads_inventory(Time::now(), true)?;
             let plan = engine.build_downloads_plan(&inventory);
@@ -216,7 +221,7 @@ impl Server {
         const FAILED: &str = "Scheduled downloads move failed";
         let engine = self.idle_engine(FAILED)?;
         if !engine.downloads_enabled() {
-            return Err(Halt::Failed(FAILED, anyhow!(NOT_SET_UP)));
+            return Err(Halt::Failed(FAILED, not_set_up(&engine)));
         }
         self.wait_for_moves(&engine)?;
         engine
@@ -287,7 +292,8 @@ impl Server {
 fn preview(engine: &Engine) -> anyhow::Result<Preview> {
     if !engine.downloads_enabled() {
         bail!(
-            "Download tiering needs qBittorrent connected and at least one downloads tier - set them up under Settings > Connections and Settings > Storage tiers."
+            "Download tiering needs {} connected and at least one downloads tier - set them up under Settings > Connections and Settings > Storage tiers.",
+            engine.config.torrents.client.title()
         );
     }
     if let Some(busy) = engine.moves_in_flight()? {

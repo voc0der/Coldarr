@@ -4,6 +4,7 @@ use askama::Template;
 
 use super::web::Response;
 use super::{Nav, Server, filters};
+use crate::config::DownloadClient;
 use crate::diskusage::{Usage, gb};
 use crate::engine::{Engine, Inventory};
 use crate::model::Tier;
@@ -28,15 +29,15 @@ struct Dashboard {
     rows: Vec<Row>,
 }
 
-/// Which apps are connected. Lidarr and qBittorrent are optional extras for download tiers,
-/// so unlike the others they're only listed once they are.
+/// Which apps are connected. Lidarr and a download client are optional extras for download
+/// tiers, so unlike the others they're only listed once they are.
 #[derive(Default)]
 struct Connected {
     radarr: bool,
     sonarr: bool,
     jellyfin: bool,
     lidarr: bool,
-    qbittorrent: bool,
+    client: Option<DownloadClient>,
 }
 
 /// How many of the downloads Coldarr manages are in each state.
@@ -209,7 +210,7 @@ impl Dashboard {
             sonarr: engine.sonarr.is_some(),
             jellyfin: engine.jellyfin.is_some(),
             lidarr: engine.lidarr.is_some(),
-            qbittorrent: engine.qbit.is_some(),
+            client: engine.downloader().map(|_| engine.config.torrents.client),
         };
 
         let now = Time::now();

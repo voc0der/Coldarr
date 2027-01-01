@@ -49,13 +49,13 @@
   <table>
   <thead><tr><th>Download</th><th>Label now</th></tr></thead>
   <tbody>
-  {% for relabel in plan.relabels %}<tr><td>{{ relabel.name }}</td><td class="mono">{% if relabel.category.is_empty() %}-{% else %}{{ relabel.category }}{% endif %}</td></tr>{% endfor %}
+  {% for relabel in plan.relabels %}<tr><td>{{ relabel.name }}</td><td class="mono">{% if relabel.label.is_empty() %}-{% else %}{{ relabel.label }}{% endif %}</td></tr>{% endfor %}
   </tbody>
   </table>
 </div>
 {% endif %}
 
-<form method="post" action="/downloads/apply" onsubmit="return confirm('Go ahead? Coldarr will ask qBittorrent to move {{ plan.moves.len() }} download(s) to seed storage now - one at a time, each confirmed before the next starts - and relabel {{ plan.relabels.len() }}.')">
+<form method="post" action="/downloads/apply" onsubmit="return confirm('Go ahead? Coldarr will ask {{ nav.client }} to move {{ plan.moves.len() }} download(s) to seed storage now - one at a time, each confirmed before the next starts - and relabel {{ plan.relabels.len() }}.')">
   <button type="submit" class="btn btn-primary">{{ icon::play() }} Move these downloads</button>
 </form>
 {% endif %}
@@ -89,7 +89,7 @@
   <div class="alert alert-error">{{ error|fmt("{:#}") }}</div>
   {% when Ok(removal) %}
   {% if !removal.removals.is_empty() %}
-  <p class="hint">{% if seeds.mode == RemovalMode::Report %}Report only: these would be removed from qBittorrent - nothing is, until removal is set to Remove under Settings &gt; Downloads.{% else %}These are removed from qBittorrent by "Remove these now" or the Remove Finished Seeds task, with their files unless another download still uses them.{% endif %}</p>
+  <p class="hint">{% if seeds.mode == RemovalMode::Report %}Report only: these would be removed from {{ nav.client }} - nothing is, until removal is set to Remove under Settings &gt; Downloads.{% else %}These are removed from {{ nav.client }} by "Remove these now" or the Remove Finished Seeds task, with their files unless another download still uses them.{% endif %}</p>
   <div class="overflow-table">
   <table>
   <thead><tr><th>Download</th><th>Seeded</th><th>Rule</th><th>Its files</th></tr></thead>
@@ -102,7 +102,7 @@
   </div>
   {% if removal.deferred > 0 %}<p class="hint">{{ removal.deferred }} more wait for later runs - the per-run cap.</p>{% endif %}
   {% if seeds.mode == RemovalMode::Remove %}
-  <form method="post" action="/downloads/remove" onsubmit="return confirm('Remove {{ removal.removals.len() }} download(s) from qBittorrent now? Their files are deleted unless another download still uses them. This cannot be undone.')" style="margin-top:0.75rem">
+  <form method="post" action="/downloads/remove" onsubmit="return confirm('Remove {{ removal.removals.len() }} download(s) from {{ nav.client }} now? Their files are deleted unless another download still uses them. This cannot be undone.')" style="margin-top:0.75rem">
     <input type="hidden" name="removals" value="{{ removal.list }}">
     <button type="submit" class="btn btn-danger">{{ icon::trash() }} Remove these now</button>
   </form>

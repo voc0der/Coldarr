@@ -103,7 +103,7 @@ fn check_torrent(change: impl FnOnce(&mut Torrent), state: State, reason: &str) 
 #[test]
 fn a_settled_download_is_ready() {
     check("manual", |_| {}, State::Ready, "");
-    check_torrent(|t| t.state = "stoppedUP".into(), State::Ready, "");
+    check_torrent(|t| t.state = qbit::state("stoppedUP"), State::Ready, "");
     check_torrent(
         |t| {
             (t.save_path, t.content_path) =
@@ -149,10 +149,48 @@ fn labels_decide_what_is_managed() {
     check("manual", newer, State::Ignored, r#"no rule for "manual""#);
 }
 
+/// Reasons name the client, and go by where it keeps labels.
+#[test]
+fn every_client_has_its_own_labels() {
+    let client = |client, label: &str| {
+        let (category, tags) = match client {
+            DownloadClient::Transmission => (String::new(), vec![label.to_string(), "hd".into()]),
+            _ => (label.to_string(), vec!["hd".into()]),
+        };
+        let parked = Torrent {
+            category,
+            tags,
+            save_path: "/seed".into(),
+            ..settled("abc", "X", "")
+        };
+        let mut world = world(vec![parked]);
+        world.config.client = client;
+        world.classify().remove(0)
+    };
+    for with in DownloadClient::ALL {
+        assert_eq!(client(with, "seed").state, State::Parked);
+        assert!(!client(with, "seed").relabel, "{with:?} has the label");
+        assert!(client(with, "manual").relabel, "{with:?} needs it");
+    }
+
+    for (with, reason) in [
+        (DownloadClient::Deluge, "no label"),
+        (DownloadClient::Transmission, "no label"),
+        (DownloadClient::Qbittorrent, "no category or tag"),
+    ] {
+        check("", |w| w.config.client = with, State::Ignored, reason);
+    }
+    let moving = |w: &mut World| {
+        w.config.client = DownloadClient::Deluge;
+        w.torrents[0].state = qbit::state("moving");
+    };
+    check("manual", moving, State::Active, "Deluge is moving it");
+}
+
 #[test]
 fn a_busy_download_is_left_alone() {
     let in_state = |state: &str, reason: &str| {
-        check_torrent(|t| t.state = state.into(), State::Active, reason);
+        check_torrent(|t| t.state = qbit::state(state), State::Active, reason);
     };
     in_state("moving", "qBittorrent is moving it");
     in_state("checkingUP", "checking");
@@ -160,7 +198,7 @@ fn a_busy_download_is_left_alone() {
     in_state("missingFiles", "missingFiles");
     in_state("hibernatingUP", r#"doesn't recognize ("hibernatingUP")"#);
     let downloading = |t: &mut Torrent| {
-        (t.state, t.progress, t.amount_left) = ("downloading".into(), 0.4, 100);
+        (t.state, t.progress, t.amount_left) = (qbit::state("downloading"), 0.4, 100);
     };
     check_torrent(downloading, State::Active, "downloading, 40% done");
     let queued = |w: &mut World| {
@@ -394,7 +432,7 @@ fn cross_seeds_are_held_together() {
         ..settled("h", "Episode", "manual")
     };
     let downloading = Torrent {
-        state: "downloading".into(),
+        state: qbit::state("downloading"),
         progress: 0.5,
         ..settled("k", "Doc", "manual")
     };

@@ -11,7 +11,7 @@ impl Session<'_> {
         let engine = self.load_engine()?;
 
         // Refuse before even building the plan: moves already running inside
-        // Radarr/Sonarr or qBittorrent (from a previous apply, even one whose Coldarr
+        // Radarr/Sonarr or the download client (from a previous apply, even one whose Coldarr
         // process is long gone) mean current disk numbers are mid-move garbage and new
         // moves would overlap in-flight writes.
         if let Some(busy) = engine.moves_in_flight()? {

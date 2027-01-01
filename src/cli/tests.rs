@@ -15,6 +15,7 @@ use crate::model::MediaItem;
 use crate::mover::{self, Lock};
 use crate::planner::MoveEntry;
 use crate::secrets::Connection;
+use crate::testclients::{Deluge, Transmission};
 use crate::testserver::{Reply, Request, Server};
 
 /// What a command printed, and how it ended.
@@ -564,8 +565,16 @@ fn connections_are_stored_listed_tested_and_deleted() {
     assert!(err.starts_with("sonarr: ") && err.contains("401"), "{err}");
 }
 
-fn conncheck_apps() -> [&'static str; 5] {
-    ["radarr", "sonarr", "lidarr", "jellyfin", "qbittorrent"]
+fn conncheck_apps() -> [&'static str; 7] {
+    [
+        "radarr",
+        "sonarr",
+        "lidarr",
+        "jellyfin",
+        "qbittorrent",
+        "deluge",
+        "transmission",
+    ]
 }
 
 #[test]
@@ -588,16 +597,28 @@ fn bad_connection_input_is_refused() {
         ),
         (
             "set radarr --url http://r:7878 --api-key k --username u",
-            "only for qbittorrent",
+            "radarr has no use for --username",
         ),
         (
             "set radarr --url http://r:7878 --api-key k --password p",
-            "only for qbittorrent",
+            "radarr has no use for --password",
         ),
         ("set qbittorrent --username admin", "--url <URL>"),
         (
             "set qbittorrent --url http://q:8080 --password p",
             "--password needs --username",
+        ),
+        (
+            "set transmission --url http://t:9091 --password p",
+            "--password needs --username",
+        ),
+        (
+            "set transmission --url http://t:9091 --api-key k",
+            "transmission has no use for --api-key",
+        ),
+        (
+            "set deluge --url http://d:8112 --username u --password p",
+            "deluge has no use for --username",
         ),
         ("test plex", "invalid value 'plex' for '<APP>'"),
         ("delete plex", "invalid value 'plex' for '<APP>'"),
@@ -690,6 +711,32 @@ fn qbittorrent_signs_in_with_a_login() {
         &setup.run(&["connections", "list"]).ok(),
         &["login: (none))"],
     );
+}
+
+/// Each download client is stored with what it takes, and tested the same way.
+#[test]
+fn deluge_and_transmission_sign_in_their_own_way() {
+    let setup = Setup::new();
+    let (deluge, transmission) = (Deluge::new(), Transmission::new());
+    transmission.state().login = "Basic YWRtaW46c2VjcmV0";
+    let run = |args: &[&str]| setup.run(&[&["connections"], args].concat());
+    let (deluge, transmission) = (&*deluge.server.url, &*transmission.server.url);
+    let (user, password) = (["--username", "admin"], ["--password", "secret"]);
+    run(&[&["set", "deluge", "--url", deluge], &password[..]].concat()).ok();
+    let set = ["set", "transmission", "--url", transmission];
+    run(&[&set[..], &user, &password].concat()).ok();
+    let list = run(&["list"]).ok();
+    contains_all(
+        &list,
+        &[
+            &format!("{deluge} (source: stored, enabled: true, password: **cret)\n"),
+            &format!("{transmission} (source: stored, enabled: true, login: admin)\n"),
+        ],
+    );
+    for (app, version) in [("deluge", "2.1.1"), ("transmission", "4.0.6")] {
+        let want = format!("{app}: connected (version {version}, source: stored)\n");
+        assert_eq!(run(&["test", app]).ok(), want);
+    }
 }
 
 #[test]

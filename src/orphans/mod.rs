@@ -1,13 +1,13 @@
 //! Finds folders sitting on a configured tier path that no longer correspond to
-//! anything Radarr, Sonarr, Lidarr, Jellyfin or qBittorrent still tracks - a movie
+//! anything Radarr, Sonarr, Lidarr, Jellyfin or a download client still tracks - a movie
 //! deleted from Radarr whose folder was never cleaned up, a failed or partial
 //! import, a leftover from a prior reorganization, a download removed from
-//! qBittorrent without its files. "Known" means known to any configured service,
+//! its client without its files. "Known" means known to any configured service,
 //! not just the two *arr apps: a Jellyfin library can legitimately hold content
 //! (home videos, directly-added media) that never touches Radarr/Sonarr, so that
 //! alone doesn't make it an orphan.
 //!
-//! Download folders (downloads tiers) are compared against qBittorrent entry by
+//! Download folders (downloads tiers) are compared against the download clients entry by
 //! entry, loose files included, since a single-file download is a file sitting
 //! directly in the folder. They're the one place Coldarr can delete what it finds,
 //! and only when someone asks it to, for a tier marked as not read-only (see
@@ -33,13 +33,13 @@ use anyhow::{Context as _, anyhow, bail, ensure};
 use serde::{Deserialize, Serialize};
 
 use crate::arrapi::{LidarrClient, RadarrClient, SonarrClient};
-use crate::config::null_default;
+use crate::config::{DownloadClient, null_default};
 use crate::diskusage;
+use crate::downloader::Downloader;
 use crate::fsutil;
 use crate::jellyfin;
 use crate::model::{Tier, TierDomain, TierRole};
 use crate::paths;
-use crate::qbit;
 use crate::store::FileStore;
 use crate::time::Time;
 
@@ -107,7 +107,19 @@ pub struct Sources {
     pub sonarr: Option<Arc<SonarrClient>>,
     pub lidarr: Option<Arc<LidarrClient>>,
     pub jellyfin: Option<Arc<jellyfin::Client>>,
-    pub qbit: Option<Arc<qbit::Client>>,
+    /// Every connected download client - not just the one Coldarr tiers the downloads of, as
+    /// another's may well be in the same folders.
+    pub downloaders: Vec<Arc<dyn Downloader>>,
+    /// The one Coldarr tiers the downloads of. Without it there's no telling what in the
+    /// download folders is orphaned, whatever the others say.
+    pub client: DownloadClient,
+}
+
+impl Sources {
+    fn downloads_known(&self) -> bool {
+        let name = self.client.title();
+        self.downloaders.iter().any(|d| d.name() == name)
+    }
 }
 
 /// The last scan, kept in a file.
@@ -126,8 +138,8 @@ impl Store {
     /// Walks every configured tier's paths and reports every folder that doesn't
     /// correspond to a path any configured service still tracks - and, in download
     /// folders, every loose file too. Download folders are skipped, with a warning,
-    /// when qBittorrent isn't connected: nothing else accounts for downloads, so
-    /// every one of them would look orphaned. A tier path failing its
+    /// when the download client isn't connected: nothing else accounts for its downloads,
+    /// so every one of them would look orphaned. A tier path failing its
     /// existence/mount check is recorded as a warning and skipped, not an error; any
     /// other failure (a service unreachable, a directory unreadable partway through
     /// a walk) fails the whole refresh and leaves the stored snapshot unchanged,
@@ -142,9 +154,10 @@ impl Store {
 
         for tier in tiers {
             for path in &tier.paths {
-                if tier.is_downloads() && sources.qbit.is_none() {
+                if tier.is_downloads() && !sources.downloads_known() {
                     next.warnings.push(format!(
-                        "skipping {path}: qBittorrent isn't connected, so there's nothing to tell its downloads from orphans"
+                        "skipping {path}: {} isn't connected, so there's nothing to tell its downloads from orphans",
+                        sources.client.title()
                     ));
                     continue;
                 }
@@ -197,8 +210,9 @@ impl Store {
         tiers: &[Tier],
     ) -> anyhow::Result<Candidate> {
         ensure!(
-            sources.qbit.is_some(),
-            "qBittorrent isn't connected, so there's no telling what in its download folders is orphaned"
+            sources.downloads_known(),
+            "{} isn't connected, so there's no telling what in its download folders is orphaned",
+            sources.client.title()
         );
         let requested = paths::clean(requested);
         let snapshot = self.get();
@@ -276,44 +290,11 @@ fn known_paths(sources: &Sources) -> anyhow::Result<HashSet<String>> {
     if let Some(lidarr) = &sources.lidarr {
         known.extend(lidarr.artist_paths().context("fetching lidarr artists")?);
     }
-    if let Some(qbit) = &sources.qbit {
-        known.extend(download_paths(qbit)?);
+    for client in &sources.downloaders {
+        let occupied = client.occupied_paths();
+        known.extend(occupied.with_context(|| format!("fetching {}'s downloads", client.name()))?);
     }
     Ok(known.iter().map(|path| paths::clean(path)).collect())
-}
-
-/// What every qBittorrent download occupies: its content path - the root folder of a
-/// multi-file download, or the file of a single-file one. A download saved with no
-/// folder of its own (qBittorrent's "Don't create subfolder" layout) reports its save
-/// folder as its content, which would claim everything else in that folder too, so
-/// for those the top-level entries of its actual files count instead.
-fn download_paths(qbit: &qbit::Client) -> anyhow::Result<Vec<String>> {
-    let list = qbit.torrents().context("fetching qbittorrent downloads")?;
-    let mut occupied = Vec::new();
-    for t in list {
-        if t.content_path.is_empty() {
-            continue;
-        }
-        let save = paths::clean(&t.save_path);
-        if paths::clean(&t.content_path) != save {
-            occupied.push(t.content_path);
-            continue;
-        }
-        let names = match qbit.file_names(&t.hash) {
-            Ok(names) => names,
-            Err(err) if qbit::is_not_found(&err) => continue, // removed since it was listed
-            Err(err) => {
-                let what = format!("fetching the files of qbittorrent download {:?}", t.name);
-                return Err(err.context(what));
-            }
-        };
-        let tops = names.iter().filter_map(|name| name.split('/').next());
-        occupied.extend(
-            tops.filter(|top| !matches!(*top, "" | "." | ".."))
-                .map(|top| paths::join(&save, top)),
-        );
-    }
-    Ok(occupied)
 }
 
 /// Every directory that is a strict ancestor of some known path - organizational

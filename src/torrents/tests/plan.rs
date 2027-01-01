@@ -80,6 +80,7 @@ impl Given {
             ..downloads_tier("library", TierRole::Cold, &["/library"])
         };
         build_plan(&PlanInput {
+            client: "qBittorrent",
             downloads: &self.downloads,
             tiers: &[
                 downloads_tier("ssd", TierRole::Hot, &["/downloads"]),
@@ -301,6 +302,7 @@ fn warnings_relabels_and_unseen_paths() {
         name: "Parked".into(),
         hash: "p".into(),
         category: "movies".into(),
+        label: "movies".into(),
         content_path: "/seed1/Parked".into(),
         disable_auto_tmm: true,
     };

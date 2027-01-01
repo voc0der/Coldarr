@@ -8,7 +8,7 @@ use crate::store::FileStore;
 use crate::time::Time;
 
 text_enum! {
-    /// What Coldarr had qBittorrent do.
+    /// What Coldarr had the download client do.
     DownloadAction {
         Moved = "moved",
         Relabeled = "relabeled",
@@ -19,7 +19,7 @@ text_enum! {
     }
 }
 
-/// One thing Coldarr had qBittorrent do to downloads. It's a log of its own rather
+/// One thing Coldarr had the download client do to downloads. It's a log of its own rather
 /// than library [`super::Record`]s: downloads have no Radarr/Sonarr item to verify
 /// or put on cooldown, and their removals matter to see even more than their moves.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -48,7 +48,7 @@ fn is_zero(n: &i64) -> bool {
 }
 
 /// An append-only log of what happened to downloads - the only record of what was
-/// removed from qBittorrent.
+/// removed from the client.
 #[derive(Debug)]
 pub struct DownloadLog(FileStore<Vec<DownloadEvent>>);
 

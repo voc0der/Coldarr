@@ -14,6 +14,7 @@ use crate::model::{MediaType, Tier, TierDomain, TierRole};
 use crate::mover::Lock;
 use crate::secrets::{self, Connection};
 
+mod clients;
 mod dashboard;
 mod downloads;
 mod downloads_settings;

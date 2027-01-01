@@ -8,8 +8,8 @@ use crate::paths;
 use crate::time::Time;
 
 /// One move in a downloads plan: a download, together with every cross-seed sharing
-/// its files, going from the download drive to seed storage in a single qBittorrent
-/// request.
+/// its files, going from the download drive to seed storage in a single request to the
+/// download client.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct MoveEntry {
     pub name: String,
@@ -68,9 +68,24 @@ impl mover::Entry for MoveEntry {
 pub struct Relabel {
     pub name: String,
     pub hash: String,
+    /// The label that the seed label takes the place of. Empty when there's none, or when it
+    /// joins the ones the download has.
     pub category: String,
+    /// What to show as its label until then.
+    pub label: String,
     pub content_path: String,
     pub disable_auto_tmm: bool,
+}
+
+impl Relabel {
+    /// What changes, in a few words.
+    pub fn change(&self, seed_label: &str) -> String {
+        if self.category.is_empty() {
+            format!("{seed_label:?} added")
+        } else {
+            format!("{:?} to {seed_label:?}", self.category)
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -85,6 +100,8 @@ pub struct Plan {
 
 /// Everything [`build_plan`] needs.
 pub struct PlanInput<'a> {
+    /// The download client's name.
+    pub client: &'a str,
     pub downloads: &'a [Download],
     /// Every configured tier; only downloads tiers are used.
     pub tiers: &'a [Tier],
@@ -92,7 +109,7 @@ pub struct PlanInput<'a> {
     /// still in progress already counted.
     pub usage: &'a UsageMap,
     pub volume_of: &'a std::collections::BTreeMap<String, u64>,
-    /// (Cleaned) paths Coldarr can't see qBittorrent's downloads on; nothing moves
+    /// (Cleaned) paths Coldarr can't see the client's downloads on; nothing moves
     /// into them.
     pub unseen: &'a HashSet<String>,
     /// Downloads, by hash, to leave where they are because they're about to be
@@ -113,8 +130,8 @@ struct SeedPath {
 /// target, the fullest such path first so drives fill one at a time; failing that,
 /// under its max, which is never crossed. A download keeps the folder it sat in
 /// below its tier path (a category subfolder, say), and never moves onto a file or
-/// folder already at the same name: qBittorrent would keep that instead of moving
-/// its own.
+/// folder already at the same name: depending on the client, one would end up in place of
+/// the other.
 pub fn build_plan(input: &PlanInput) -> Plan {
     let mut plan = Plan::default();
     // Paths are compared cleaned throughout - a download is located by its cleaned
@@ -163,8 +180,8 @@ pub fn build_plan(input: &PlanInput) -> Plan {
         let content = paths::inside(&head.save_path, content_path).filter(|rel| rel != ".");
         let (Some(subfolder), Some(content)) = (subfolder, content) else {
             plan.warnings.push(format!(
-                "{name}: its content ({content_path}) isn't inside its save path ({}), so Coldarr can't tell where it would land - move it in qBittorrent by hand",
-                head.save_path
+                "{name}: its content ({content_path}) isn't inside its save path ({}), so Coldarr can't tell where it would land - move it in {} by hand",
+                head.save_path, input.client
             ));
             continue;
         };
@@ -180,7 +197,8 @@ pub fn build_plan(input: &PlanInput) -> Plan {
             Ok(seed) => seed,
             Err(Some(taken)) => {
                 plan.warnings.push(format!(
-                    "{name}: something already exists at {taken} - qBittorrent would keep it in place of this download's own files, so it isn't moved. If it's left over from an earlier move, the Orphaned Storage page lists it."
+                    "{name}: something already exists at {taken}, which {} could mix up with this download's own files, so it isn't moved. If it's left over from an earlier move, the Orphaned Storage page lists it.",
+                    input.client
                 ));
                 continue;
             }
@@ -236,6 +254,10 @@ pub fn build_plan(input: &PlanInput) -> Plan {
             name: d.torrent.name.clone(),
             hash: d.torrent.hash.clone(),
             category: d.torrent.category.clone(),
+            label: match d.torrent.category.as_str() {
+                "" => d.torrent.tags.join(", "),
+                category => category.to_string(),
+            },
             content_path: d.torrent.content_path.clone(),
             disable_auto_tmm: d.disable_auto_tmm,
         })
