@@ -387,7 +387,7 @@ mod tests {
 
     #[test]
     fn naming_users_takes_a_proxy_to_trust() {
-        for (trusted, header, want) in [
+        for (list, header, want) in [
             ("", "Remote-User", "or anyone could send it"),
             (
                 "10.0.0.2/32, 0.0.0.0/0",
@@ -401,9 +401,9 @@ mod tests {
                 r#"auth proxy header "Remote User""#,
             ),
         ] {
-            let proxies = Proxies::parse(trusted).unwrap();
+            let proxies = Proxies::parse(list).unwrap();
             let err = format!("{:#}", proxies.with_user_header(header).unwrap_err());
-            assert!(err.contains(want), "{trusted} {header}: {err}");
+            assert!(err.contains(want), "{list} {header}: {err}");
         }
     }
 
