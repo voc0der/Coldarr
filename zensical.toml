@@ -29,6 +29,7 @@ nav = [
     { "Jellyfin" = "configuration/jellyfin.md" },
     { "Plex" = "configuration/plex.md" },
     { "Scoring and Favorites" = "configuration/scoring.md" },
+    { "Notifications" = "configuration/notifications.md" },
     { "Example configuration" = "configuration/example.md" },
   ] },
   { "Development" = [

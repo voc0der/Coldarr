@@ -100,14 +100,79 @@ pub struct HistoryConfig {
     pub path: String,
 }
 
-/// Coldarr's Apprise webhook notifications. The Apprise URL itself is not here -
-/// it's stored encrypted alongside the Radarr/Sonarr/Jellyfin connections in
-/// [`crate::secrets`], since an Apprise URL can itself function as a bearer
-/// credential (e.g. a raw Discord/Slack webhook pasted directly instead of
-/// routed through a hosted Apprise API gateway).
+/// Where Coldarr's notifications can go.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum NotificationService {
+    #[default]
+    Apprise,
+    Discord,
+    /// Any webhook that takes JSON, in a shape the operator writes.
+    Custom,
+}
+
+impl NotificationService {
+    pub const ALL: [NotificationService; 3] = [Self::Apprise, Self::Discord, Self::Custom];
+
+    /// What its URL is stored under, among the apps' connections.
+    pub fn app(self) -> &'static str {
+        match self {
+            Self::Apprise => "apprise",
+            Self::Discord => "discord",
+            Self::Custom => "custom",
+        }
+    }
+
+    /// What the service is called where it's picked.
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::Apprise => "Apprise",
+            Self::Discord => "Discord",
+            Self::Custom => "Custom (JSON webhook)",
+        }
+    }
+
+    /// What its URL is called.
+    pub fn url_name(self) -> &'static str {
+        match self {
+            Self::Apprise => "Apprise URL",
+            Self::Discord => "Discord webhook URL",
+            Self::Custom => "Webhook URL",
+        }
+    }
+
+    /// Where its notifications turn up.
+    pub fn destination(self) -> &'static str {
+        match self {
+            Self::Apprise => "your Apprise endpoint",
+            Self::Discord => "your Discord channel",
+            Self::Custom => "your webhook",
+        }
+    }
+
+    /// The service stored under `app`, if it's one's.
+    pub fn of(app: &str) -> Option<NotificationService> {
+        Self::ALL.into_iter().find(|service| service.app() == app)
+    }
+
+    fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+/// Coldarr's notifications. The URL they're sent to is not here - each service's is
+/// stored encrypted alongside the Radarr/Sonarr/Jellyfin connections in
+/// [`crate::secrets`], with a custom webhook's headers, since a webhook URL can itself
+/// function as a bearer credential.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct NotificationsConfig {
+    /// Where they go - one service at a time. Defaults to Apprise.
+    #[serde(
+        deserialize_with = "null_default",
+        skip_serializing_if = "NotificationService::is_default"
+    )]
+    pub service: NotificationService,
     /// Sends one additional notification per item (e.g. per moved file, per
     /// cold-storage path checked) alongside the summary every task always sends.
     /// Off by default to keep notifications low-noise.
@@ -116,7 +181,7 @@ pub struct NotificationsConfig {
     /// Formats notification bodies with Markdown (bold labels, code-spans for
     /// paths/titles/errors) and tells Apprise to render the body as Markdown
     /// rather than plain text. Off by default since not every Apprise target
-    /// renders Markdown.
+    /// renders Markdown. Discord always does, so this makes no difference there.
     #[serde(deserialize_with = "null_default")]
     pub markdown: bool,
     /// Restricts delivery to whatever Apprise notification target(s) are
@@ -127,6 +192,20 @@ pub struct NotificationsConfig {
     /// lives in plain coldarr.yaml.
     #[serde(deserialize_with = "null_default")]
     pub tag: String,
+    /// The JSON a custom webhook is sent, with placeholders for the notification - see
+    /// [`crate::notify::DEFAULT_BODY`], which is used when this is blank.
+    #[serde(
+        deserialize_with = "null_default",
+        serialize_with = "json_text",
+        skip_serializing_if = "String::is_empty"
+    )]
+    pub custom_body: String,
+}
+
+/// Writes JSON with its dollar signs escaped. Otherwise a name like "$schema" would be
+/// taken for an environment variable when the file is read back.
+fn json_text<S: Serializer>(json: &str, s: S) -> Result<S::Ok, S::Error> {
+    s.serialize_str(&json.replace('$', "\\u0024"))
 }
 
 /// The recurrence for Coldarr's schedulable tasks and the global weekly blackout
@@ -1147,6 +1226,30 @@ tiers:
         assert_eq!(cfg.torrents.seeding.grace(), 7);
         assert!(Config::parse("policy: {cooldown_days: .inf}").is_err());
         assert_eq!(Config::parse("").unwrap(), Config::with_defaults());
+    }
+
+    #[test]
+    fn notification_settings() {
+        let cfg = Config::parse("notifications: {service: , tag: a}").unwrap();
+        assert_eq!(cfg.notifications.service, NotificationService::Apprise);
+        assert!(Config::parse("notifications: {service: pigeon}").is_err());
+
+        let (_dir, path) = file("notifications: {service: discord}");
+        let mut cfg = Config::load_for_server(&path).unwrap();
+        assert_eq!(cfg.notifications.service, NotificationService::Discord);
+        cfg.notifications.service = NotificationService::Custom;
+        let body = "{\n  \"$schema\": \"${x}\",\n\n  \"a\": \"{{title}}: #1 \\\"b\\\"\"\n}";
+        cfg.notifications.custom_body = body.into();
+        cfg.save(&path).unwrap();
+        let loaded = Config::load_for_server(&path).unwrap().notifications;
+        assert_eq!(loaded.service, NotificationService::Custom);
+        let json = |text: &str| serde_json::from_str::<serde_json::Value>(text).unwrap();
+        assert_eq!(json(&loaded.custom_body), json(body));
+
+        // Left alone, neither is written down.
+        Config::with_defaults().save(&path).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(!text.contains("service:") && !text.contains("custom_body:"));
     }
 
     #[test]

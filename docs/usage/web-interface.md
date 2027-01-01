@@ -49,7 +49,8 @@ Once signed in:
       writable. With a client connected, a panel compares the download folders
       against it file by file, with a Delete button for tiers marked as not read-only.
     - **Auth** - optional OIDC login and group access.
-    - **Notifications** - an Apprise webhook for run summaries.
+    - **Notifications** - run summaries through Apprise, to Discord, or to a
+      JSON webhook of your own.
     - **Scheduler** - optionally run the plan, a cold-storage health check,
       or background scans on a schedule - see
       [features](../features.md#keeping-tabs-on-it-without-watching-it) for

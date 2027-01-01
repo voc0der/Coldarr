@@ -4,7 +4,8 @@ The CLI and web interface use the same `coldarr.yaml`. In Docker it lives
 under `/config`; a local binary defaults to `./coldarr.yaml`. Override the
 location with `--config` or `COLDARR_CONFIG`.
 
-Connection URLs and API keys are stored separately in an encrypted file.
+Connection URLs, API keys, and notification webhooks are stored separately in
+an encrypted file.
 Environment variables override saved connections and authentication settings.
 Values inside the YAML file can also use `${VAR}` substitution.
 
@@ -16,7 +17,8 @@ Values inside the YAML file can also use `${VAR}` substitution.
 | Moving finished downloads to seed storage, seeding rules, and removal | [Downloads and seeding](downloads.md) |
 | Library paths, Favorites, and artwork after a move | [Jellyfin](jellyfin.md) or [Plex](plex.md) |
 | Tags, thresholds, and cold eligibility | [Scoring and Favorites](scoring.md) |
-| Run summaries and scheduled jobs | [Notifications and scheduling](../features.md#keeping-tabs-on-it-without-watching-it) |
+| Run summaries through Apprise, Discord, or a JSON webhook | [Notifications](notifications.md) |
+| Scheduled jobs | [Scheduling](../features.md#keeping-tabs-on-it-without-watching-it) |
 | A complete starting YAML file | [Example configuration](example.md) |
 
 !!! note "Editing configuration through the web interface"

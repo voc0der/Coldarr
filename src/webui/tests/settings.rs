@@ -1,6 +1,8 @@
 use std::fs;
 
 use super::*;
+use crate::config::NotificationService;
+use crate::notify::DEFAULT_BODY;
 use crate::testserver::{self, Reply};
 
 /// Makes the next write to a file fail.
@@ -540,17 +542,25 @@ fn downloads_tiers_need_qbittorrent() {
     );
 }
 
+/// Submits one of the notification forms, for one service.
+fn notify(site: &Site, form: &str, service: &str, fields: &[(&str, &str)]) -> String {
+    let fields = [&[("service", service)], fields].concat();
+    site.submit(&format!("/settings/notifications{form}"), &fields)
+}
+
 #[test]
 fn notifications_are_saved_with_their_url_encrypted() {
     let site = Setup::new().sign_in();
-    let save = |form: &[(&str, &str)]| site.submit("/settings/notifications", form);
+    let save = |form: &[(&str, &str)]| notify(&site, "", "apprise", form);
     let prompt = r#"placeholder="https://notify.example.com/notify/apprise""#;
     assert_has(&site.page("/settings/notifications"), &[prompt]);
     assert_has(
         &save(&[("apprise_url", "mailto:me@example.com")]),
         &["must be a valid http:// or https:// URL"],
     );
-    assert_eq!(site.server.notifier().url, "");
+    assert_has(&save(&[("verbose", "on")]), &["Apprise URL is required"]);
+    let notifier = site.server.notifier();
+    assert!(notifier.url.is_empty() && !notifier.verbose);
 
     let url = "https://apprise.example.com/notify/secret-key";
     let form = [
@@ -586,26 +596,128 @@ fn notifications_are_saved_with_their_url_encrypted() {
     let page = save(&[("apprise_url", "https://other.example"), ("verbose", "on")]);
     assert_has(&page, &["alert-error"]);
     assert!(!site.server.notifier().verbose);
-    assert_has(
-        &site.submit("/settings/notifications/delete", &[]),
-        &["alert-error"],
-    );
+    let remove = || notify(&site, "/delete", "apprise", &[]);
+    assert_has(&remove(), &["alert-error"]);
     fs::remove_dir(site.at("connections.enc.json.tmp")).unwrap();
-    assert_has(
-        &site.submit("/settings/notifications/delete", &[]),
-        &["Apprise URL removed."],
-    );
+    assert_has(&remove(), &["Apprise URL removed."]);
     assert_eq!(site.server.notifier().url, "");
+
+    for form in ["", "/delete", "/test"] {
+        let page = notify(&site, form, "pigeon", &[("verbose", "on")]);
+        assert_has(&page, &["unknown notification service"]);
+    }
+    assert!(!site.server.notifier().verbose);
+}
+
+/// Each service keeps its own settings, so switching between them loses nothing, and never
+/// sends one's messages to another's URL.
+#[test]
+fn notifications_go_to_one_service_at_a_time() {
+    let site = Setup::new().sign_in();
+    let page = site.page("/settings/notifications");
+    assert_has(&page, &[r#"<option value="apprise" selected>"#]);
+    let apprise = [
+        ("apprise_url", "https://apprise.example"),
+        ("tag", "mobile"),
+        ("markdown", "on"),
+    ];
+    notify(&site, "", "apprise", &apprise);
+
+    let typed = [("apprise_url", "https://other.example"), ("tag", "other")];
+    let page = notify(&site, "", "discord", &typed);
+    assert_has(&page, &["Discord webhook URL is required"]);
+    assert_eq!(site.server.notifier().url, "https://apprise.example");
+
+    let url = "https://discord.com/api/webhooks/1/secret-token";
+    let page = notify(&site, "", "discord", &[("discord_url", url)]);
+    assert_has(
+        &page,
+        &[
+            "Notification settings saved.",
+            r#"<option value="discord" selected>"#,
+            "Remove the saved Discord webhook URL?",
+        ],
+    );
+    assert_lacks(&page, &["secret-token"]);
+    let notifier = site.server.notifier();
+    assert_eq!(notifier.service, NotificationService::Discord);
+    assert_eq!(notifier.url, url);
+
+    notify(&site, "", "apprise", &[("markdown", "on")]);
+    let notifier = site.server.notifier();
+    assert_eq!(notifier.service, NotificationService::Apprise);
+    assert_eq!(notifier.url, "https://apprise.example");
+    // What was typed for it while the form was for Discord never counted. This time the
+    // tag was left blank.
+    assert!(notifier.markdown && notifier.tag.is_empty());
+
+    let page = notify(&site, "/delete", "discord", &[]);
+    assert_has(&page, &["Discord webhook URL removed."]);
+    assert_lacks(&page, &["Remove the saved Discord webhook URL?"]);
+    assert_eq!(site.server.notifier().url, "https://apprise.example");
+}
+
+#[test]
+fn a_custom_webhook_has_headers_and_a_body_of_its_own() {
+    let site = Setup::new().sign_in();
+    let save = |form: &[(&str, &str)]| notify(&site, "", "custom", form);
+    let shown = "&#34;title&#34;: &#34;{{title}}&#34;";
+    assert_has(&site.page("/settings/notifications"), &[shown]);
+
+    let server = testserver::Server::fixed(200, "");
+    let url = ("custom_url", &*server.url);
+    let headers = ("custom_headers", "Authorization: Bearer secret-token");
+    let bad = [url, ("custom_body", r#"{"text": {{title}}}"#)];
+    // The body stays on the page to be corrected.
+    assert_has(
+        &save(&bad),
+        &["must be valid JSON", "&#34;text&#34;: {{title}}"],
+    );
+    let bad = [url, ("custom_headers", "secret-token")];
+    let page = save(&bad);
+    assert_has(&page, &["Header line 1 must be written as Name: value"]);
+    assert_lacks(&page, &["secret-token"]);
+    assert_eq!(site.server.notifier().url, "");
+
+    let body = ("custom_body", "{\r\n\"text\": \"{{title}}\"\r\n}");
+    let page = save(&[url, headers, body, ("verbose", "on")]);
+    assert_has(
+        &page,
+        &["saved.", "Forget the saved headers", "URL and headers?"],
+    );
+    assert_lacks(&page, &["secret-token", shown]);
+    let yaml = fs::read_to_string(site.at("coldarr.yaml")).unwrap();
+    assert!(yaml.contains("service: custom") && !yaml.contains("secret-token"));
+    assert_eq!(site.server.notifier().body, "{\n\"text\": \"{{title}}\"\n}");
+
+    // Blank headers stay as they are, but only for the URL they were saved with.
+    let test = |form: &[(&str, &str)]| notify(&site, "/test", "custom", form);
+    assert_has(&test(&[body]), &["Sent - check your webhook"]);
+    let sent = server.requests().remove(0);
+    assert_eq!(sent.header("authorization"), "Bearer secret-token");
+    assert_eq!(sent.text(), r#"{"text":"Coldarr test notification"}"#);
+    let other = testserver::Server::fixed(200, "");
+    let moved = ("custom_url", &*other.url);
+    assert_has(&test(&[moved]), &["Enter the headers again for this URL"]);
+    assert_has(&save(&[moved]), &["Enter the headers again for this URL"]);
+    assert!(other.requests().is_empty());
+
+    // Saving the default body as it's shown leaves it the default.
+    let body = ("custom_body", DEFAULT_BODY);
+    let forget = ("clear_headers", "on");
+    assert_has(&save(&[moved, forget, body]), &["saved.", shown]);
+    let notifier = site.server.notifier();
+    assert_eq!(notifier.url, other.url);
+    assert!(notifier.headers.is_empty() && notifier.body.is_empty());
+    assert_has(&test(&[]), &["Sent"]);
+    assert_eq!(other.requests()[0].json()["level"], "info");
 }
 
 #[test]
 fn test_notifications_use_the_form_as_typed() {
     let site = Setup::new().sign_in();
-    let test = |form: &[(&str, &str)]| site.submit("/settings/notifications/test", form);
-    assert_has(
-        &test(&[]),
-        &["Enter an Apprise URL (or save one first) to test"],
-    );
+    let test = |form: &[(&str, &str)]| notify(&site, "/test", "apprise", form);
+    assert_has(&test(&[]), &["Apprise URL is required"]);
     assert_has(
         &test(&[("apprise_url", "apprise.example.com")]),
         &["must be a valid http"],
@@ -619,7 +731,7 @@ fn test_notifications_use_the_form_as_typed() {
     ];
     assert_has(&test(&typed), &["Sent - check your Apprise endpoint"]);
     let form = [("apprise_url", apprise.url.as_str()), ("tag", "saved-tag")];
-    site.submit("/settings/notifications", &form);
+    notify(&site, "", "apprise", &form);
     assert_has(&test(&[]), &["Sent"]);
     let sent: Vec<_> = apprise
         .requests()
