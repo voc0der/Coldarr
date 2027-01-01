@@ -3,12 +3,22 @@
 
 use std::collections::BTreeMap;
 use std::path::Path;
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
 
+use base64::Engine as _;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde_json::{Value, json};
 
+use crate::secrets::random_bytes;
 use crate::testserver::{Reply, Request, Server};
 use crate::time::{Time, days};
+
+/// The password that signs in to them: another one each time the tests run.
+pub fn password() -> &'static str {
+    static PASSWORD: LazyLock<String> =
+        LazyLock::new(|| URL_SAFE_NO_PAD.encode(random_bytes::<12>()));
+    &PASSWORD
+}
 
 /// How a client's moves go.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -91,7 +101,7 @@ pub struct DelugeState {
 impl Deluge {
     pub fn new() -> Deluge {
         let state = Arc::new(Mutex::new(DelugeState {
-            password: "secret",
+            password: password(),
             session: 1,
             hosts: json!([
                 ["remote-id", "192.0.2.9", 58846, "user"],
@@ -281,7 +291,7 @@ pub struct Transmission {
 
 pub struct TransmissionState {
     /// The Authorization header it wants, if any.
-    pub login: &'static str,
+    pub login: String,
     /// What it wants in every request. It changes when Transmission restarts.
     pub session_id: &'static str,
     /// What session-get answers.
@@ -293,7 +303,7 @@ pub struct TransmissionState {
 impl Transmission {
     pub fn new() -> Transmission {
         let state = Arc::new(Mutex::new(TransmissionState {
-            login: "",
+            login: String::new(),
             session_id: "first",
             session: json!({
                 "version": "4.0.6 (38c164933e)", "rpc-version": 17,

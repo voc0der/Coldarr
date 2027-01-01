@@ -2,9 +2,14 @@ use serde_json::json;
 
 use super::*;
 use crate::downloader::{is_not_found, turned_down};
-use crate::testclients::{Moves, Transmission};
+use crate::testclients::{Moves, Transmission, password};
 use crate::testserver::{Reply, Server};
 use crate::time::Time;
+
+/// Without a username there's no login, and the password is never sent.
+fn open(url: &str) -> Client {
+    Client::new(url, "", password())
+}
 
 /// A Transmission with two torrents sharing files, and a client for it.
 fn seeding() -> (tempfile::TempDir, String, Transmission, Client) {
@@ -13,7 +18,7 @@ fn seeding() -> (tempfile::TempDir, String, Transmission, Client) {
     let transmission = Transmission::new();
     transmission.add("aa", "Album", &["music", "flac"], &ssd);
     transmission.add("bb", "Album", &[], &ssd);
-    let client = Client::new(&transmission.server.url, "", "");
+    let client = open(&transmission.server.url);
     (dir, ssd, transmission, client)
 }
 
@@ -56,7 +61,7 @@ fn repeats_the_session_id_it_is_given() {
     // One that's never satisfied isn't asked forever.
     let fussy = Server::fixed(409, "");
     let err = error(
-        Client::new(&fussy.url, "", "").version(),
+        open(&fussy.url).version(),
         "/transmission/rpc (session-get)",
     );
     assert_eq!(err.downcast_ref::<StatusError>().unwrap().code, 409);
@@ -66,11 +71,11 @@ fn repeats_the_session_id_it_is_given() {
 #[test]
 fn says_why_it_was_not_let_in() {
     let (_dir, _, transmission, client) = seeding();
-    transmission.state().login = "Basic YWRtaW46c2VjcmV0";
+    transmission.state().login = http::basic_auth(b"admin", password().as_bytes());
     let url = &transmission.server.url;
-    Client::new(url, "admin", "secret").version().unwrap();
+    Client::new(url, "admin", password()).version().unwrap();
     let err = error(
-        Client::new(url, "admin", "wrong").version(),
+        Client::new(url, "admin", &password()[1..]).version(),
         "Transmission: it rejected the username or password",
     );
     assert!(err.is::<AuthError>() && turned_down(&err));
@@ -78,14 +83,13 @@ fn says_why_it_was_not_let_in() {
 
     for (status, want) in [(403, "rpc-whitelist"), (421, "rpc-host-whitelist")] {
         let server = Server::fixed(status, "<h1>no</h1>");
-        error(Client::new(&server.url, "", "").version(), want);
+        error(open(&server.url).version(), want);
     }
 }
 
 /// A request that never gets a usable answer is an error, never an empty list.
 #[test]
 fn unusable_answers_are_errors() {
-    let open = |url: &str| Client::new(url, "", "");
     error(open(&Server::unreachable()).torrents(), "torrent-get: ");
     let page = Server::fixed(200, "<!doctype html><html><body>Sign in</body></html>");
     error(open(&page.url).torrents(), "web page instead of data");
@@ -282,7 +286,7 @@ fn a_label_joins_the_others() {
     assert_eq!(client.labels().unwrap(), want, "each once");
 
     error(client.set_label(&both, "a,b"), "cannot contain comma");
-    let unreachable = Client::new(&Server::unreachable(), "", "");
+    let unreachable = open(&Server::unreachable());
     let reading = "reading Transmission's labels: ";
     error(unreachable.set_label(&both, "seed"), reading);
 }
@@ -314,7 +318,7 @@ fn a_move_is_over_once_it_answers() {
         "torrent-get" => Reply::status(500, ""),
         _ => Reply::ok(r#"{"result": "success", "arguments": {}}"#),
     });
-    let client = Client::new(&deaf.url, "", "");
+    let client = open(&deaf.url);
     client.set_location(&both, &seed).unwrap();
 }
 
@@ -329,14 +333,14 @@ fn no_answer_in_time_means_it_is_still_moving() {
     });
     let client = Client {
         http: http::Client::new(Duration::from_millis(50)),
-        ..Client::new(&busy.url, "", "")
+        ..open(&busy.url)
     };
     client.set_location(&hashes(&["aa"]), "/seed").unwrap();
     error(client.torrents(), "timed out");
     drop(gave_up);
 
     // Any other lost answer is for the caller to worry about.
-    let unreachable = Client::new(&Server::unreachable(), "", "");
+    let unreachable = open(&Server::unreachable());
     let err = unreachable
         .set_location(&hashes(&["aa"]), "/seed")
         .unwrap_err();

@@ -2,14 +2,14 @@ use serde_json::json;
 
 use super::*;
 use crate::downloader::{is_not_found, turned_down};
-use crate::testclients::{Deluge, Moves};
+use crate::testclients::{Deluge, Moves, password};
 use crate::testserver::{Reply, Server};
 use crate::time::Time;
 
-fn client(url: &str, password: &str) -> Client {
+fn client(url: &str) -> Client {
     Client {
         move_check_interval: Duration::from_millis(1),
-        ..Client::new(url, password)
+        ..Client::new(url, password())
     }
 }
 
@@ -20,7 +20,7 @@ fn seeding() -> (tempfile::TempDir, String, Deluge, Client) {
     let deluge = Deluge::new();
     deluge.add("aa", "Album", "music", &ssd);
     deluge.add("bb", "Album", "", &ssd);
-    let client = client(&deluge.server.url, "secret");
+    let client = client(&deluge.server.url);
     (dir, ssd, deluge, client)
 }
 
@@ -41,7 +41,7 @@ fn error<T: std::fmt::Debug>(result: anyhow::Result<T>, want: &str) -> anyhow::E
 fn signs_in_once_and_connects_the_daemon() {
     let deluge = Deluge::new();
     for url in ["", "/", "/json"] {
-        let client = client(&format!("{}{url}", deluge.server.url), "secret");
+        let client = client(&format!("{}{url}", deluge.server.url));
         for _ in 0..3 {
             assert_eq!(client.version().unwrap(), "2.1.1");
         }
@@ -52,7 +52,7 @@ fn signs_in_once_and_connects_the_daemon() {
     // With none on its own machine, the first will do.
     deluge.state().connected = false;
     deluge.state().hosts = json!([["local-id", "192.0.2.7", 58846, ""]]);
-    client(&deluge.server.url, "secret").version().unwrap();
+    client(&deluge.server.url).version().unwrap();
 }
 
 #[test]
@@ -93,14 +93,14 @@ fn reconnects_a_daemon_that_was_restarted() {
 
     deluge.state().connected = false;
     deluge.state().hosts = json!([]);
-    let fresh = self::client(&deluge.server.url, "secret");
+    let fresh = self::client(&deluge.server.url);
     error(fresh.torrents(), "its Web UI knows no daemon to connect to");
 }
 
 /// A request that never gets a usable answer is an error, never an empty list.
 #[test]
 fn unusable_answers_are_errors() {
-    let open = |url: &str| client(url, "secret");
+    let open = client;
     error(open(&Server::unreachable()).torrents(), "auth.login: ");
     let page = Server::fixed(200, "<!doctype html><html><body>Sign in</body></html>");
     error(open(&page.url).torrents(), "web page instead of data");
@@ -291,7 +291,7 @@ fn an_older_deluge_is_refused() {
         _ => Reply::ok(r#"{"result": true}"#),
     });
     error(
-        client(&old.url, "secret").version(),
+        client(&old.url).version(),
         "it has no daemon.get_version - Coldarr needs Deluge 2 or later",
     );
 }
@@ -334,7 +334,7 @@ fn moves_are_seen_to_start() {
         "core.move_storage" => Reply::ok(r#"{"result": null}"#),
         _ => Reply::ok(r#"{"result": true}"#),
     });
-    let client = self::client(&deaf.url, "secret");
+    let client = self::client(&deaf.url);
     client.set_location(&both, &seed).unwrap();
 }
 

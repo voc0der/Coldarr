@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::config::{DownloadClient, RemovalConfig, RemovalMode, SeedingConfig};
-use crate::testclients::{Deluge, Moves, Transmission};
+use crate::testclients::{self, Deluge, Moves, Transmission};
 use crate::time::Time;
 use crate::webui::scheduler::Task;
 
@@ -11,7 +11,7 @@ const PICKER: &str = "/settings/connections/download-client";
 impl Setup {
     /// The same as [`Setup::downloads`], with another client. Downloads that have seeded for
     /// a day are removed, once their trackers are known.
-    fn downloads_in(client: DownloadClient, url: &str, password: &str) -> (Setup, Radarr) {
+    fn downloads_in(client: DownloadClient, url: &str) -> (Setup, Radarr) {
         let (mut setup, _, radarr) = Setup::downloads();
         setup.connections.delete("qbittorrent").unwrap();
         setup.config.torrents.client = client;
@@ -26,7 +26,7 @@ impl Setup {
         };
         let conn = Connection {
             url: url.into(),
-            password: password.into(),
+            password: testclients::password().into(),
             ..Connection::default()
         };
         setup.connections.set(client.app(), conn).unwrap();
@@ -85,7 +85,7 @@ fn check_a_run(site: &Site, name: &str) {
 #[test]
 fn deluge_downloads_are_moved_labeled_and_removed() {
     let deluge = Deluge::new();
-    let (setup, radarr) = Setup::downloads_in(DownloadClient::Deluge, &deluge.server.url, "secret");
+    let (setup, radarr) = Setup::downloads_in(DownloadClient::Deluge, &deluge.server.url);
     let (ssd, seed) = (setup.at("ssd"), setup.at("seed"));
     deluge.add("a1", "Linux.ISO", "manual", &ssd);
     deluge.add("b1", "Movie.2020", "movies", &ssd);
@@ -116,7 +116,7 @@ fn deluge_downloads_are_moved_labeled_and_removed() {
 fn transmission_downloads_are_moved_labeled_and_removed() {
     let transmission = Transmission::new();
     let url = &transmission.server.url;
-    let (setup, radarr) = Setup::downloads_in(DownloadClient::Transmission, url, "");
+    let (setup, radarr) = Setup::downloads_in(DownloadClient::Transmission, url);
     let (ssd, seed) = (setup.at("ssd"), setup.at("seed"));
     transmission.add("a1", "Linux.ISO", &["manual"], &ssd);
     transmission.add("b1", "Movie.2020", &["movies"], &ssd);
@@ -149,7 +149,7 @@ fn transmission_downloads_are_moved_labeled_and_removed() {
 fn a_download_can_need_only_one_more_label() {
     let transmission = Transmission::new();
     let url = &transmission.server.url;
-    let (setup, _radarr) = Setup::downloads_in(DownloadClient::Transmission, url, "");
+    let (setup, _radarr) = Setup::downloads_in(DownloadClient::Transmission, url);
     let seed = setup.at("seed");
     transmission.add("a1", "Parked.ISO", &["manual", "iso"], &seed);
     transmission.add("a2", "Labeled.ISO", &["manual", "seed"], &seed);
@@ -171,11 +171,11 @@ fn a_move_that_never_starts_is_a_failed_one() {
     let (deluge, transmission) = (Deluge::new(), Transmission::new());
     deluge.state().moves = Moves::NeverStart;
     transmission.state().moves = Moves::NeverStart;
-    for (client, url, password) in [
-        (DownloadClient::Deluge, &deluge.server.url, "secret"),
-        (DownloadClient::Transmission, &transmission.server.url, ""),
+    for (client, url) in [
+        (DownloadClient::Deluge, &deluge.server.url),
+        (DownloadClient::Transmission, &transmission.server.url),
     ] {
-        let (setup, _radarr) = Setup::downloads_in(client, url, password);
+        let (setup, _radarr) = Setup::downloads_in(client, url);
         let ssd = setup.at("ssd");
         deluge.add("a1", "Linux.ISO", "manual", &ssd);
         transmission.state().torrents.clear();
@@ -272,7 +272,8 @@ fn the_download_client_is_picked_on_the_connections_page() {
 #[test]
 fn each_client_signs_in_its_own_way() {
     let (deluge, transmission) = (Deluge::new(), Transmission::new());
-    transmission.state().login = "Basic YWRtaW46c2VjcmV0";
+    deluge.state().password = "secret";
+    transmission.state().login = "Basic YWRtaW46c2VjcmV0".into();
     let site = Setup::new().sign_in();
     let at = |app: &str, rest: &str| format!("/settings/connections/{app}{rest}");
     let stored = |app: &str| site.server.connections.get(app).unwrap();
@@ -357,8 +358,7 @@ fn connections_from_the_environment_show_what_they_have() {
 #[test]
 fn the_download_settings_suit_the_client() {
     let deluge = Deluge::new();
-    let (mut setup, _radarr) =
-        Setup::downloads_in(DownloadClient::Deluge, &deluge.server.url, "secret");
+    let (mut setup, _radarr) = Setup::downloads_in(DownloadClient::Deluge, &deluge.server.url);
     setup.config.torrents.allow_disabling_auto_tmm = true;
     let site = setup.sign_in();
     deluge.state().labels = Some(vec!["movies".into(), "tv".into()]);
@@ -410,7 +410,7 @@ fn another_connected_client_counts_when_looking_for_orphans() {
     setup.config.tiers[0].allow_deletes = true;
     let login = Connection {
         url: deluge.server.url.clone(),
-        password: "secret".into(),
+        password: testclients::password().into(),
         ..Connection::default()
     };
     setup.connections.set("deluge", login).unwrap();

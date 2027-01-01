@@ -718,7 +718,8 @@ fn qbittorrent_signs_in_with_a_login() {
 fn deluge_and_transmission_sign_in_their_own_way() {
     let setup = Setup::new();
     let (deluge, transmission) = (Deluge::new(), Transmission::new());
-    transmission.state().login = "Basic YWRtaW46c2VjcmV0";
+    deluge.state().password = "secret";
+    transmission.state().login = "Basic YWRtaW46c2VjcmV0".into();
     let run = |args: &[&str]| setup.run(&[&["connections"], args].concat());
     let (deluge, transmission) = (&*deluge.server.url, &*transmission.server.url);
     let (user, password) = (["--username", "admin"], ["--password", "secret"]);

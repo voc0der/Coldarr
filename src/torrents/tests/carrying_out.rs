@@ -6,7 +6,7 @@ use crate::downloader::{Downloader, StatusError};
 use crate::history::{DownloadAction, DownloadEvent, DownloadLog};
 use crate::mover::{Executor as _, Landing, RequestError};
 use crate::qbit::{Auth, Client};
-use crate::testclients::Transmission;
+use crate::testclients::{self, Transmission};
 use crate::testserver::{Reply, Request, Server};
 use crate::transmission;
 
@@ -344,7 +344,7 @@ fn a_client_that_never_shows_a_move_is_believed_once_it_answers() {
     let transmission = Transmission::new();
     transmission.add("a", "Album", &[], ssd);
     let url = &transmission.server.url;
-    let client = Arc::new(transmission::Client::new(url, "", ""));
+    let client = Arc::new(transmission::Client::new(url, "", testclients::password()));
     let log = Log::new();
     let mover = mover(client, FakeFiles::default(), &log);
     let entry = MoveEntry {
