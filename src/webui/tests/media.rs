@@ -129,7 +129,7 @@ fn plex_is_connected_with_a_token() {
     assert_has(&site.submit(&at(""), &[url]), &["The token is required"]);
     let page = site.submit(&at(""), &[url, ("api_key", password())]);
     assert_has(&page, &["plex connection saved."]);
-    assert_lacks(&page, &[password()]);
+    assert!(!page.contains(password()), "the token is on the page");
     let stored = site.server.connections.get("plex").unwrap();
     assert!(stored.enabled && stored.api_key == password());
 
@@ -140,7 +140,7 @@ fn plex_is_connected_with_a_token() {
     env::testing::set("PLEX_TOKEN", password());
     let page = site.page("/settings/connections");
     assert_has(&page, &["<code>PLEX_URL</code> / <code>PLEX_TOKEN</code>"]);
-    assert_lacks(&page, &[password()]);
+    assert!(!page.contains(password()), "the token is on the page");
 }
 
 /// Links are built from what was looked up in the server that's in use.
