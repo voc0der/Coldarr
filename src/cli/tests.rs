@@ -15,7 +15,7 @@ use crate::model::MediaItem;
 use crate::mover::{self, Lock};
 use crate::planner::MoveEntry;
 use crate::secrets::Connection;
-use crate::testclients::{Deluge, Transmission};
+use crate::testclients::{Deluge, Plex, Transmission, password};
 use crate::testserver::{Reply, Request, Server};
 
 /// What a command printed, and how it ended.
@@ -565,12 +565,13 @@ fn connections_are_stored_listed_tested_and_deleted() {
     assert!(err.starts_with("sonarr: ") && err.contains("401"), "{err}");
 }
 
-fn conncheck_apps() -> [&'static str; 7] {
+fn conncheck_apps() -> [&'static str; 8] {
     [
         "radarr",
         "sonarr",
         "lidarr",
         "jellyfin",
+        "plex",
         "qbittorrent",
         "deluge",
         "transmission",
@@ -582,8 +583,8 @@ fn bad_connection_input_is_refused() {
     let setup = Setup::new();
     for (args, want) in [
         (
-            "set plex --url http://plex:32400 --api-key k",
-            "invalid value 'plex' for '<APP>'",
+            "set emby --url http://emby:8096 --api-key k",
+            "invalid value 'emby' for '<APP>'",
         ),
         ("set radarr --api-key k", "--url <URL>"),
         ("set radarr --url= --api-key k", "--url <URL>"),
@@ -594,6 +595,10 @@ fn bad_connection_input_is_refused() {
         (
             "set lidarr --url http://lidarr:8686",
             "--api-key is required for lidarr",
+        ),
+        (
+            "set plex --url http://plex:32400",
+            "--api-key is required for plex",
         ),
         (
             "set radarr --url http://r:7878 --api-key k --username u",
@@ -620,8 +625,8 @@ fn bad_connection_input_is_refused() {
             "set deluge --url http://d:8112 --username u --password p",
             "deluge has no use for --username",
         ),
-        ("test plex", "invalid value 'plex' for '<APP>'"),
-        ("delete plex", "invalid value 'plex' for '<APP>'"),
+        ("test emby", "invalid value 'emby' for '<APP>'"),
+        ("delete emby", "invalid value 'emby' for '<APP>'"),
         ("set --url http://r:7878", "<APP>"),
     ] {
         let args: Vec<&str> = ["connections"].into_iter().chain(args.split(' ')).collect();
@@ -738,6 +743,20 @@ fn deluge_and_transmission_sign_in_their_own_way() {
         let want = format!("{app}: connected (version {version}, source: stored)\n");
         assert_eq!(run(&["test", app]).ok(), want);
     }
+}
+
+/// Plex calls its key a token.
+#[test]
+fn plex_takes_a_token() {
+    let setup = Setup::new();
+    let plex = Plex::new(&["/hot"]);
+    let url = &*plex.server.url;
+    let set = ["connections", "set", "plex", "--url", url];
+    setup
+        .run(&[&set[..], &["--token", password()]].concat())
+        .ok();
+    let want = "plex: connected (version 1.43.6.11212, source: stored)\n";
+    assert_eq!(setup.run(&["connections", "test", "plex"]).ok(), want);
 }
 
 #[test]

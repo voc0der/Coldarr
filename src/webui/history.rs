@@ -64,7 +64,7 @@ impl Server {
         let links = self.links();
 
         // An item moved since the link cache last looked is cached at the folder it left,
-        // whose Jellyfin item goes away once Jellyfin re-indexes. Its Jellyfin link is left
+        // whose media server item can go away with it. Its media server link is left
         // out until the next refresh, rather than pointing there.
         let moved_since = all
             .iter()
@@ -74,7 +74,7 @@ impl Server {
         let (records, page, pages) = paginate(all, page);
         let link = |record: Record| {
             // A record holds only the tier paths a move went between, never the item's own
-            // folder, and Jellyfin's items are matched by folder - so this links to the
+            // folder, and media server items are matched by folder - so this links to the
             // item wherever the cache last saw it.
             let (slugs, paths) = match record.arr_app {
                 ArrApp::Radarr => (

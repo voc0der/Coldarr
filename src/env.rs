@@ -1,5 +1,9 @@
 //! Environment variables, which override stored settings throughout Coldarr.
 
+use std::time::Duration;
+
+use crate::time::parse_duration;
+
 /// The variable's value, if it is set and valid UTF-8.
 pub fn lookup(name: &str) -> Option<String> {
     #[cfg(test)]
@@ -21,6 +25,14 @@ pub fn first(names: &[&str]) -> String {
         .map(|name| get(name))
         .find(|v| !v.is_empty())
         .unwrap_or_default()
+}
+
+/// Replaces `value` with the variable's duration ("5s", "6h"), if it has a usable one.
+pub fn override_duration(value: &mut Duration, name: &str) {
+    let set = lookup(name).and_then(|v| parse_duration(&v));
+    if let Some(duration) = set.filter(|d| !d.is_zero()) {
+        *value = duration;
+    }
 }
 
 /// Reads a boolean as Coldarr's settings spell them: 1/0, t/f, true/false.

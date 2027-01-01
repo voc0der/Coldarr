@@ -255,7 +255,7 @@ fn connections_from_the_environment_are_read_only() {
 fn connection_changes_that_fail_say_so() {
     let site = Setup::new().sign_in();
     for action in ["", "/test", "/external-url", "/delete"] {
-        let response = site.post(&format!("/settings/connections/plex{action}"), &[]);
+        let response = site.post(&format!("/settings/connections/emby{action}"), &[]);
         assert_eq!(response.status, StatusCode::NOT_FOUND);
         assert_eq!(text(&response), "unknown app\n");
     }

@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 
 use super::web::{Request, Response};
 use super::{Nav, Server, filters};
-use crate::config::SchedulerConfig;
+use crate::config::{MediaServer, SchedulerConfig};
 use crate::scheduler::{Schedule, Unit, Weekday, omitted_on, parse_omit_days};
 use crate::store::FileStore;
 use crate::time::{Time, parse_duration};
@@ -111,10 +111,10 @@ impl Task {
                 "Refreshes disk usage and Radarr/Sonarr's library for your cold tiers only, and reports what it finds - a health check, not a move."
             }
             Task::RefreshLinks => {
-                r#"Refreshes the Radarr/Sonarr/Jellyfin lookups behind the Plan/History pages' Links column, so opening those pages never waits on a live Jellyfin (and, for History, Radarr/Sonarr) call. This is reference data that almost never changes - until this has run at least once (or you click "Refresh now" below), the Links column just won't show anything yet."#
+                r#"Refreshes the Radarr, Sonarr and media server lookups behind the Plan/History pages' Links column, so opening those pages never waits on a live media server (and, for History, Radarr/Sonarr) call. This is reference data that almost never changes - until this has run at least once (or you click "Refresh now" below), the Links column just won't show anything yet."#
             }
             Task::ScanOrphans => {
-                r#"Walks your configured tier paths on disk looking for folders that no longer correspond to anything Radarr, Sonarr, Lidarr, Jellyfin, or your download client still tracks, and reports them on the Orphaned Storage page (linked from Storage tiers) - and, with a download client connected, every file and folder in the download folders it doesn't know about. This is a filesystem walk, which can be slow on a large or slow cold tier - that's why it only ever runs here, on a schedule (or via "Scan now" below), never live on a page view."#
+                r#"Walks your configured tier paths on disk looking for folders that no longer correspond to anything Radarr, Sonarr, Lidarr, your media server, or your download client still tracks, and reports them on the Orphaned Storage page (linked from Storage tiers) - and, with a download client connected, every file and folder in the download folders it doesn't know about. This is a filesystem walk, which can be slow on a large or slow cold tier - that's why it only ever runs here, on a schedule (or via "Scan now" below), never live on a page view."#
             }
             Task::ScanTrackers => {
                 r#"Looks up which trackers each download announces to, so its seeding requirement (Settings > Downloads) can be worked out. That takes a request for each download, so this only ever runs here, on a schedule (or via "Scan now" below), and only looks up downloads it hasn't seen before. Until a download's trackers have been scanned, it never counts as done seeding."#
@@ -298,8 +298,8 @@ struct ScheduleForm {
     task: Task,
     schedule: Schedule,
     last_ran: Time,
-    /// Whether Jellyfin's user data is restored once a plan has run. That belongs to
-    /// [`Task::RunPlan`] alone, whose form it's part of so that both are saved together.
+    /// Whether Jellyfin's user data is restored once a plan has run, if Jellyfin is the media
+    /// server in use. That belongs to [`Task::RunPlan`] alone, whose form it's part of so that both are saved together.
     restore_user_data: Option<bool>,
     error: Option<anyhow::Error>,
 }
@@ -326,12 +326,13 @@ impl SchedulerPage {
 impl Server {
     fn scheduler_data(&self) -> SchedulerPage {
         let config = self.config();
+        let jellyfin = config.media_server == MediaServer::Jellyfin;
         let config = &config.scheduler;
         let form = |task: Task| ScheduleForm {
             task,
             schedule: task.schedule(config).clone(),
             last_ran: self.timing(task).last_ran,
-            restore_user_data: (task == Task::RunPlan)
+            restore_user_data: (task == Task::RunPlan && jellyfin)
                 .then_some(config.start_userdata_restore_after_move),
             error: None,
         };
@@ -382,8 +383,10 @@ impl Server {
             every: request.field("every").parse().unwrap_or(0),
             at: request.field("at"),
         };
+        let restorable =
+            task == Task::RunPlan && self.config().media_server == MediaServer::Jellyfin;
         let restore_user_data =
-            (task == Task::RunPlan).then(|| request.checked("start_userdata_restore_after_move"));
+            restorable.then(|| request.checked("start_userdata_restore_after_move"));
 
         let save = || {
             schedule.validate()?;

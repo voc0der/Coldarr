@@ -4,6 +4,7 @@ use std::cmp::Reverse;
 use std::collections::HashMap;
 
 use super::{ItemEval, MoveEntry, Space};
+use crate::config::MediaServer;
 use crate::model::{MediaItem, MediaType, Tier};
 use crate::scoring::Decision;
 
@@ -21,7 +22,7 @@ pub(super) struct Reclaim<'a> {
 /// Coldarr packs tight toward its target/max on purpose) is the worst possible
 /// place for it, or because a user has said outright that they want it on hot:
 ///
-///   - Marked Favorite in Jellyfin: someone in the household asked for this
+///   - A favorite in the media server: someone in the household asked for this
 ///     title to live on fast storage. Typically it reached cold before it was
 ///     favorited - Coldarr demoted it, the user noticed, and starred it
 ///     precisely to undo that - so the next plan has to be willing to bring it
@@ -57,8 +58,15 @@ pub(super) fn misplaced_on_cold<'a>(
         .filter(|it| it.eval.decision != Decision::Protected)
         .filter_map(|ItemEval { item, .. }| {
             let from = *cold_paths.get(item.root_folder_path.as_str())?;
-            let reason = if item.jellyfin_favorite {
-                "marked Favorite in Jellyfin - moving back to hot storage"
+            let reason = if let Some(server) = item.favorite {
+                match server {
+                    MediaServer::Jellyfin => {
+                        "marked Favorite in Jellyfin - moving back to hot storage"
+                    }
+                    MediaServer::Plex => {
+                        "in Plex's Favorites collection - moving back to hot storage"
+                    }
+                }
             } else if item.upcoming {
                 "upcoming - misplaced on cold storage, moving back before it's released"
             } else if item.monitored && item.quality_cutoff_not_met {

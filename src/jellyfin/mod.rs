@@ -1,10 +1,8 @@
 //! Re-points Jellyfin at media Coldarr has moved between tiers, keeping each
-//! item's artwork (see [`Client::report_moved`] and
-//! [`Client::resolve_and_refresh`]), reads Favorite status (matched back to
+//! item's artwork (see [`MediaLibrary::report_moved`] and
+//! [`MediaLibrary::resolve_and_refresh`]), reads Favorite status (matched back to
 //! Radarr/Sonarr items by path) so favorited items are kept on hot storage, and
 //! confirms connectivity. Jellyfin is a consumer of the library, never the mover.
-
-mod moved;
 
 use std::collections::{HashMap, HashSet};
 use std::fmt;
@@ -15,43 +13,45 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::json;
 
+use crate::config::MediaServer;
 use crate::http::{self, Params};
 use crate::json::{api_structs, decode};
-use crate::{logf, parallel, paths};
-pub use moved::MovedItem;
+use crate::medialibrary::{MediaLibrary, MovedItem, Patience, wait_for_moved};
+use crate::{errors, logf, parallel, paths};
+
+/// The server's name, as messages spell it.
+pub const NAME: &str = "Jellyfin";
 
 pub struct Client {
     base_url: String,
     api_key: String,
     http: http::Client,
-
-    /// How long [`Client::resolve_and_refresh`] waits before its second look at
-    /// the library. Jellyfin debounces filesystem-change reports before acting on
-    /// them, so the new item is never visible immediately after the move lands.
-    /// Subsequent waits back off from here.
-    pub resolve_poll_interval: Duration,
-    /// How long it keeps looking for a moved item at its new path.
-    pub resolve_timeout: Duration,
+    pub patience: Patience,
 }
 
-pub const DEFAULT_RESOLVE_POLL_INTERVAL: Duration = Duration::from_secs(10);
-
-/// Budgets for Jellyfin actually doing the work a reported path asks for, which
+/// How long to wait for a moved item to be listed at its new path. Jellyfin debounces
+/// filesystem-change reports before acting on them, so the new item is never visible
+/// immediately after the move lands.
+///
+/// The timeout budgets for Jellyfin actually doing the work a reported path asks for, which
 /// is far more than the report costs. Jellyfin sits on a filesystem-change report
 /// for LibraryMonitorDelay (60s out of the box) before touching it, and a path it
 /// has never seen before then resolves up to its containing library root and
 /// re-validates that root - minutes on a large library, serialized against every
 /// other root in the same batch.
 ///
-/// Items reported as they landed (see [`Client::report_moved`]) have usually been
+/// Items reported as they landed (see [`MediaLibrary::report_moved`]) have usually been
 /// indexed long before this matters; the budget exists for the tail of a run,
 /// where the last item lands with no head start at all.
-pub const DEFAULT_RESOLVE_TIMEOUT: Duration = Duration::from_secs(15 * 60);
+const PATIENCE: Patience = Patience {
+    interval: Duration::from_secs(10),
+    timeout: Duration::from_secs(15 * 60),
+};
 
 /// The stable key published by the Restore User Data After Move plugin.
 /// Jellyfin's task ID is a separate runtime value, so callers must resolve this
 /// key before each launch rather than guessing an endpoint ID.
-pub const USER_DATA_RESTORE_TASK_KEY: &str = "UserDataRestore";
+const USER_DATA_RESTORE_TASK_KEY: &str = "UserDataRestore";
 
 /// Jellyfin answered 404: the item ID no longer exists. Jellyfin derives an
 /// item's ID by hashing its path, so an ID captured before a move is guaranteed
@@ -78,7 +78,6 @@ api_structs! { "PascalCase";
     struct SystemInfo {
         id: String,
         version: String,
-        server_name: String,
     }
 
     struct User {
@@ -121,8 +120,7 @@ impl Client {
             base_url: base_url.trim_end_matches('/').to_string(),
             api_key: api_key.to_string(),
             http: http::Client::new(Duration::from_secs(30)),
-            resolve_poll_interval: DEFAULT_RESOLVE_POLL_INTERVAL,
-            resolve_timeout: DEFAULT_RESOLVE_TIMEOUT,
+            patience: PATIENCE,
         }
     }
 
@@ -226,7 +224,7 @@ impl Client {
     /// key, so this first resolves key -> ID from /ScheduledTasks and then issues
     /// exactly one start request. An already-running task needs no second start
     /// and is treated as success.
-    pub fn start_scheduled_task(&self, key: &str) -> anyhow::Result<()> {
+    fn start_scheduled_task(&self, key: &str) -> anyhow::Result<()> {
         if key.trim().is_empty() {
             bail!("scheduled task key is required");
         }
@@ -262,7 +260,7 @@ impl Client {
     /// Trickplay stays off: it re-transcodes the video to rebuild scrubbing
     /// thumbnails, which is far more expensive than a metadata fetch and unrelated
     /// to the missing-poster problem.
-    pub fn refresh_item(&self, item_id: &str) -> anyhow::Result<()> {
+    fn refresh_item(&self, item_id: &str) -> anyhow::Result<()> {
         if item_id.is_empty() {
             bail!("refreshing item: empty item ID");
         }
@@ -276,15 +274,6 @@ impl Client {
                 ("regenerateTrickplay", "false"),
             ],
         )
-    }
-
-    /// Triggers a full library scan. This is the fallback for when an item can't
-    /// be resolved by path, not the primary notification: the scan walks every
-    /// library root and runs in Jellyfin's "Default" refresh mode, so it cannot
-    /// replace stale artwork (see [`Self::refresh_item`]), and the 204 it returns
-    /// means only "a scan started".
-    pub fn refresh_library(&self) -> anyhow::Result<()> {
-        self.command("/Library/Refresh", &[])
     }
 
     /// Tells Jellyfin that specific paths changed on disk, so it rescans just
@@ -319,19 +308,6 @@ impl Client {
         self.get("/System/Info", &[])
     }
 
-    /// Confirms the connection works and returns Jellyfin's reported version and
-    /// server name.
-    pub fn ping(&self) -> anyhow::Result<(String, String)> {
-        let info = self.system_info()?;
-        Ok((info.version, info.server_name))
-    }
-
-    /// This Jellyfin server's own ID, needed for the "serverId" query parameter
-    /// on a web UI deep link.
-    pub fn server_id(&self) -> anyhow::Result<String> {
-        Ok(self.system_info()?.id)
-    }
-
     /// Fans out "/Users/{id}/Items" with the given query across every Jellyfin
     /// user and returns the union of items seen by any of them, deduplicated by
     /// ID - a library-restricted user might not see every item, so this counts
@@ -357,6 +333,22 @@ impl Client {
         }
         Ok(listed)
     }
+}
+
+impl MediaLibrary for Client {
+    fn server(&self) -> MediaServer {
+        MediaServer::Jellyfin
+    }
+
+    fn version(&self) -> anyhow::Result<String> {
+        Ok(self.system_info()?.version)
+    }
+
+    /// This Jellyfin server's own ID, needed for the "serverId" query parameter
+    /// on a web UI deep link.
+    fn server_id(&self) -> anyhow::Result<String> {
+        Ok(self.system_info()?.id)
+    }
 
     /// The folder path (see [`Item::folder`]) of every movie and series marked as
     /// a Favorite by any Jellyfin user, for matching back to Radarr/Sonarr items
@@ -364,7 +356,7 @@ impl Client {
     /// library-wide "is this a favorite" flag), so this enumerates every user and
     /// unions their favorites - if anyone in the household favorited it, Coldarr
     /// keeps it on hot storage.
-    pub fn favorite_paths(&self) -> anyhow::Result<HashSet<String>> {
+    fn favorite_paths(&self) -> anyhow::Result<HashSet<String>> {
         let items = self.per_user_items(&[
             ("Recursive", "true"),
             ("Filters", "IsFavorite"),
@@ -382,7 +374,7 @@ impl Client {
     /// [`Item::folder`]), mapped to Jellyfin's own internal item ID - used to
     /// build a deep link from a Radarr/Sonarr item into its Jellyfin entry, when
     /// the two can be matched by path, and to find a moved item at its new path.
-    pub fn library_item_ids(&self) -> anyhow::Result<HashMap<String, String>> {
+    fn library_item_ids(&self) -> anyhow::Result<HashMap<String, String>> {
         let items = self.per_user_items(&[
             ("Recursive", "true"),
             ("IncludeItemTypes", "Movie,Series"),
@@ -393,6 +385,101 @@ impl Client {
             .filter(|item| !item.path.is_empty())
             .map(|item| (item.folder(), item.id))
             .collect())
+    }
+
+    /// Tells Jellyfin which folders items have just vacated and occupied, so it
+    /// rescans those rather than walking every library root.
+    ///
+    /// This is deliberately callable on its own, one item at a time, and that is
+    /// how a mid-run caller should use it. Jellyfin does not act on a report when
+    /// it arrives: it debounces for LibraryMonitorDelay (60s by default) and only
+    /// then validates the affected folder, which for a path it has never seen
+    /// before means resolving up to the containing library root and re-validating
+    /// the whole root. Reporting each item the moment it lands puts that work in
+    /// parallel with the rest of the run - moves take minutes to hours - instead of
+    /// starting it cold after the last move finishes and then waiting on it. See
+    /// [`Self::resolve_and_refresh`] for the other half.
+    ///
+    /// Reporting the same path twice is not free. Jellyfin folds a new report into
+    /// the pending refresher already covering that path and restarts its timer, so
+    /// a redundant second report pushes the rescan back by another
+    /// LibraryMonitorDelay - delaying the very work the first report asked for.
+    /// Callers that reported an item during the run must not report it again.
+    ///
+    /// Errors are worth returning rather than swallowing: `resolve_and_refresh` is
+    /// what ultimately establishes the item exists, so a failed report is not
+    /// fatal, but it does mean this item got no head start and the caller may want
+    /// to retry it later.
+    fn report_moved(&self, items: &[MovedItem]) -> anyhow::Result<()> {
+        let landed: Vec<_> = items.iter().filter(|i| !i.new_path.is_empty()).collect();
+        for item in &landed {
+            logf!(
+                "jellyfin: reporting move {} -> {}",
+                item.old_path,
+                item.new_path
+            );
+        }
+        let mut failures = Vec::new();
+        for (paths, update_type, what) in [
+            (
+                landed
+                    .iter()
+                    .map(|i| i.old_path.as_str())
+                    .collect::<Vec<_>>(),
+                "Deleted",
+                "vacated",
+            ),
+            (
+                landed.iter().map(|i| i.new_path.as_str()).collect(),
+                "Created",
+                "new",
+            ),
+        ] {
+            if let Err(e) = self.report_media_updated(paths, update_type) {
+                failures.push(e.context(format!("reporting {what} paths")));
+            }
+        }
+        errors::join(failures)
+    }
+
+    /// Waits for each moved item to reappear at its new path and then refreshes
+    /// it, which is the reason a moved item keeps its artwork. It does not report
+    /// any paths itself - see [`Self::report_moved`], which the caller is expected
+    /// to have already done, ideally per item as each move landed.
+    ///
+    /// Re-resolving is not optional, and cannot be collapsed into a library scan.
+    /// Jellyfin hashes an item's path into its ID, so the move necessarily produced
+    /// a *different* item; any ID held from before the move now refers to something
+    /// that no longer exists. And only a replacing refresh displaces artwork
+    /// records still pointing at the old tier (see [`Self::refresh_item`]), which
+    /// needs that new ID.
+    ///
+    /// Fails naming every item it could not refresh, so the caller can fall back to
+    /// a whole-library scan. Items that did get refreshed stay refreshed - a
+    /// partial failure is never rolled back.
+    fn resolve_and_refresh(&self, items: &[MovedItem]) -> anyhow::Result<()> {
+        let refresh = |_: &MovedItem, id: &str| match self.refresh_item(id) {
+            Ok(()) => Ok(true),
+            // Resolved and then vanished: the listing was stale. Leave it for the next
+            // round.
+            Err(e) if e.is::<ItemNotFound>() => Ok(false),
+            Err(e) => Err(e),
+        };
+        wait_for_moved(self, self.patience, items, refresh, |_| ())
+    }
+
+    /// Triggers a full library scan. This is the fallback for when an item can't
+    /// be resolved by path, not the primary notification: the scan walks every
+    /// library root and runs in Jellyfin's "Default" refresh mode, so it cannot
+    /// replace stale artwork (see [`Self::refresh_item`]), and the 204 it returns
+    /// means only "a scan started".
+    fn refresh_library(&self) -> anyhow::Result<()> {
+        self.command("/Library/Refresh", &[])
+    }
+
+    /// Started through the Restore User Data After Move plugin, which has to be installed.
+    fn restore_user_data(&self) -> anyhow::Result<()> {
+        self.start_scheduled_task(USER_DATA_RESTORE_TASK_KEY)
     }
 }
 

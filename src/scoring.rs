@@ -89,8 +89,8 @@ pub fn evaluate(item: &MediaItem, policy: &PolicyConfig, now: Time) -> Evaluatio
     // Coldarr already demoted the title. It sits below the absolute states above
     // on purpose: a Favorite mid-import or tagged never-move must still not be
     // touched at all.
-    if item.jellyfin_favorite {
-        return Evaluation::because(Hot, "marked Favorite in Jellyfin");
+    if let Some(server) = item.favorite {
+        return Evaluation::because(Hot, server.favorite());
     }
     if item.upcoming {
         return Evaluation::because(Hot, "upcoming - not yet released/premiered");
@@ -199,6 +199,7 @@ fn has_any_tag(item_tags: &[String], watch_tags: &[String]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::MediaServer;
 
     const GB: i64 = 1 << 30;
 
@@ -247,9 +248,9 @@ mod tests {
             |i| i.in_active_queue = true,
         ];
         for edit in edits {
-            for favorite in [false, true] {
+            for favorite in [None, Some(MediaServer::Plex)] {
                 let mut item = obvious(MediaType::Movie);
-                item.jellyfin_favorite = favorite;
+                item.favorite = favorite;
                 edit(&mut item);
                 assert_eq!(decide(&item), Decision::Protected);
             }
@@ -261,8 +262,15 @@ mod tests {
     #[test]
     fn grow_risks_and_favorites_are_hot() {
         type Edit = fn(&mut MediaItem);
-        let edits: [(Edit, &str); 5] = [
-            (|i| i.jellyfin_favorite = true, "Favorite"),
+        let edits: [(Edit, &str); 6] = [
+            (
+                |i| i.favorite = Some(MediaServer::Jellyfin),
+                "marked Favorite in Jellyfin",
+            ),
+            (
+                |i| i.favorite = Some(MediaServer::Plex),
+                "in Plex's Favorites collection",
+            ),
             (|i| i.upcoming = true, "upcoming"),
             (|i| i.quality_cutoff_not_met = true, "quality cutoff"),
             (|i| i.has_file = false, "no file yet"),

@@ -36,14 +36,15 @@ Once signed in:
 - **History** - every move Coldarr has executed, with a size-verification
   check to catch a transfer a crash left half-done.
 - **Settings**:
-    - **Connections** - configure/test Radarr/Sonarr/Lidarr/Jellyfin, and pick
-      your download client: qBittorrent, Deluge or Transmission.
+    - **Connections** - configure/test Radarr/Sonarr/Lidarr, and pick your media
+      server (Jellyfin or Plex) and download client (qBittorrent, Deluge or
+      Transmission).
     - **Storage tiers** - add/edit/delete hot and cold tiers, live per-path
       disk usage.
     - **Downloads** (with a download client connected) - settle time, label
       rules, seeding rules, and removal.
     - **Orphaned Storage** - folders on a tier path that Radarr, Sonarr,
-      Lidarr, Jellyfin, and your download client no longer track, including
+      Lidarr, your media server, and your download client no longer track, including
       leftovers from an interrupted move, and whether each tier path is
       writable. With a client connected, a panel compares the download folders
       against it file by file, with a Delete button for tiers marked as not read-only.

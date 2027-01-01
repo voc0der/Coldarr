@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize, Serializer};
 
 use crate::model::{MediaType, Tier, TierDomain, TierRole, text_enum};
 use crate::scheduler::{self, Schedule, Unit, Weekday};
-use crate::{deluge, env, fsutil, logf, qbit, transmission};
+use crate::{deluge, env, fsutil, jellyfin, logf, plex, qbit, transmission};
 
 /// Reads a field that may be written as null (an empty `key:`), which means the
 /// same as leaving it out.
@@ -193,6 +193,52 @@ pub struct SchedulerConfig {
 pub struct AuthConfig {
     #[serde(deserialize_with = "null_default")]
     pub oidc: OidcAuthConfig,
+}
+
+/// A media server Coldarr can keep up to date about moves, and read favorites from.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MediaServer {
+    #[default]
+    Jellyfin,
+    Plex,
+}
+
+impl MediaServer {
+    pub const ALL: [MediaServer; 2] = [Self::Jellyfin, Self::Plex];
+
+    /// The server's connection, among [`crate::conncheck::APPS`].
+    pub fn app(self) -> &'static str {
+        match self {
+            Self::Jellyfin => "jellyfin",
+            Self::Plex => "plex",
+        }
+    }
+
+    /// The server's name, as its makers spell it.
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::Jellyfin => jellyfin::NAME,
+            Self::Plex => plex::NAME,
+        }
+    }
+
+    /// What makes a title a favorite there, as the reason it's kept on hot storage.
+    pub fn favorite(self) -> &'static str {
+        match self {
+            Self::Jellyfin => "marked Favorite in Jellyfin",
+            Self::Plex => "in Plex's Favorites collection",
+        }
+    }
+
+    /// The server whose connection `app` is, if it's one's.
+    pub fn of(app: &str) -> Option<MediaServer> {
+        Self::ALL.into_iter().find(|server| server.app() == app)
+    }
+
+    fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
 }
 
 /// A download client Coldarr can tier the downloads of.
@@ -604,6 +650,12 @@ pub struct Config {
     pub tiers: Vec<Tier>,
     #[serde(deserialize_with = "null_default")]
     pub policy: PolicyConfig,
+    /// Which media server Coldarr works with - one at a time. Defaults to Jellyfin.
+    #[serde(
+        deserialize_with = "null_default",
+        skip_serializing_if = "MediaServer::is_default"
+    )]
+    pub media_server: MediaServer,
     #[serde(deserialize_with = "null_default")]
     pub torrents: TorrentsConfig,
     #[serde(deserialize_with = "null_default")]
@@ -1407,6 +1459,32 @@ tiers:
         };
         assert!(!written(DownloadClient::Qbittorrent).contains("client:"));
         assert!(written(DownloadClient::Transmission).contains("client: transmission"));
+    }
+
+    #[test]
+    fn the_media_server_is_jellyfin_unless_it_says() {
+        let server = |text: &str| Config::parse(text).map(|cfg| cfg.media_server);
+        for text in ["tiers: []", "media_server:", "media_server: jellyfin"] {
+            assert_eq!(server(text).unwrap(), MediaServer::Jellyfin, "{text}");
+        }
+        for wanted in MediaServer::ALL {
+            let text = format!("media_server: {}", wanted.app());
+            assert_eq!(server(&text).unwrap(), wanted);
+            assert_eq!(MediaServer::of(wanted.app()), Some(wanted));
+        }
+        let err = format!("{:#}", server("media_server: emby").unwrap_err());
+        assert!(err.contains("emby") && err.contains("plex"), "{err}");
+
+        // It's only written down when it isn't the default.
+        let written = |media_server| {
+            let cfg = Config {
+                media_server,
+                ..Config::with_defaults()
+            };
+            serde_saphyr::to_string(&cfg).unwrap()
+        };
+        assert!(!written(MediaServer::Jellyfin).contains("media_server"));
+        assert!(written(MediaServer::Plex).contains("media_server: plex"));
     }
 
     #[test]

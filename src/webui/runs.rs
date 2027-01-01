@@ -10,6 +10,7 @@ use jiff::SignedDuration;
 use super::removal::RemovalResult;
 use super::web::Response;
 use super::{Server, filters};
+use crate::config::MediaServer;
 use crate::diskusage::gb;
 use crate::engine::Engine;
 use crate::mover::{Entry, Lock, MoveStatus, RunProgress, RunSnapshot};
@@ -46,8 +47,8 @@ pub struct ApplyRun<E> {
 
 struct State {
     /// Set until the run is completely finished - past the moves, past what follows them
-    /// (Jellyfin's update, relabeling downloads), and past releasing the mover lock. The
-    /// moves finishing is not the end of the run: Jellyfin can take minutes to notice them,
+    /// (the media server's update, relabeling downloads), and past releasing the mover lock. The
+    /// moves finishing is not the end of the run: the server can take minutes to notice them,
     /// and an apply let in meanwhile would only get as far as the lock and die there.
     active: bool,
     /// A line about the run beyond its moves.
@@ -151,10 +152,10 @@ pub struct ApplyStatus {
     one_at_a_time: bool,
     note: String,
     pub running: bool,
-    /// Every move has landed, but Jellyfin is still being told. The table is final by then,
+    /// The media server that's still being told, once every move has landed. The table is final by then,
     /// so without saying so the page would look idle for minutes while still refusing to
     /// start another apply.
-    syncing_jellyfin: bool,
+    syncing: Option<&'static str>,
     finished: Option<Time>,
     moved: usize,
     failed: usize,
@@ -174,11 +175,15 @@ struct Move {
 }
 
 impl ApplyStatus {
-    pub fn library(run: &ApplyRun<planner::MoveEntry>, now: Time) -> Option<ApplyStatus> {
+    pub fn library(
+        run: &ApplyRun<planner::MoveEntry>,
+        server: MediaServer,
+        now: Time,
+    ) -> Option<ApplyStatus> {
         let to = |e: &planner::MoveEntry| format!("{} ({})", e.to_tier, e.to_path);
         let mut status = ApplyStatus::follow(run, now, to)?;
         status.poll = "/plan/apply/status/partial";
-        status.syncing_jellyfin = status.running && status.finished.is_some();
+        status.syncing = (status.running && status.finished.is_some()).then_some(server.title());
         Some(status)
     }
 
@@ -247,7 +252,7 @@ impl ApplyStatus {
             one_at_a_time: false,
             note: String::new(),
             running: !result.done,
-            syncing_jellyfin: false,
+            syncing: None,
             finished: result.done.then_some(result.finished),
             moved: result.moved().count(),
             failed: result.failed().count(),

@@ -17,10 +17,11 @@ pub(super) enum Command {
         /// Base URL, e.g. http://radarr:7878
         #[arg(long, value_parser = NonEmptyStringValueParser::new())]
         url: String,
-        /// API key (optional for qbittorrent, which needs 5.2+ for keys; not for deluge or
-        /// transmission)
+        /// API key, or plex's token (optional for qbittorrent, which needs 5.2+ for keys; not
+        /// for deluge or transmission)
         #[arg(
             long,
+            visible_alias = "token",
             value_name = "KEY",
             default_value = "",
             hide_default_value = true

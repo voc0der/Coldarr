@@ -12,7 +12,7 @@
 [![Docker Pulls](https://img.shields.io/docker/pulls/voc0der/coldarr?label=pulls&style=flat-square&logo=docker)](https://hub.docker.com/r/voc0der/coldarr)
 [![Image Size](https://img.shields.io/docker/image-size/voc0der/coldarr?sort=date&label=size&style=flat-square&logo=docker)](https://hub.docker.com/r/voc0der/coldarr)
 
-Move older movies and shows off your main storage and onto overflow drives. Tell Coldarr which drives are which, and it works out what's safe to move and has Radarr and Sonarr do the moving, so their libraries always match what's on disk. New additions, active downloads, and Jellyfin favorites stay on your main storage. With qBittorrent, Deluge or Transmission, it can also move finished downloads to a seed drive and clear them out once your trackers are satisfied. Preview each plan first, or put it on a schedule. See the [full feature list](https://voc0der.github.io/Coldarr/features/).
+Move older movies and shows off your main storage and onto overflow drives. Tell Coldarr which drives are which, and it works out what's safe to move and has Radarr and Sonarr do the moving, so their libraries always match what's on disk. New additions, active downloads, and Jellyfin or Plex favorites stay on your main storage. With qBittorrent, Deluge or Transmission, it can also move finished downloads to a seed drive and clear them out once your trackers are satisfied. Preview each plan first, or put it on a schedule. See the [full feature list](https://voc0der.github.io/Coldarr/features/).
 
 **[Documentation](https://voc0der.github.io/Coldarr/)** · [Quick start](https://voc0der.github.io/Coldarr/getting-started/) · [Configuration](https://voc0der.github.io/Coldarr/configuration/)
 
@@ -43,7 +43,7 @@ docker compose up -d
 
 3. Open `http://localhost:8478` and sign in with the password from `docker compose logs coldarr`.
 
-The [quick start](https://voc0der.github.io/Coldarr/getting-started/) walks through connecting Radarr, Sonarr, and Jellyfin, adding your drives, and your first plan. Docker environment variables: [reference](https://voc0der.github.io/Coldarr/configuration/docker/#environment-variables).
+The [quick start](https://voc0der.github.io/Coldarr/getting-started/) walks through connecting Radarr, Sonarr, and Jellyfin or Plex, adding your drives, and your first plan. Docker environment variables: [reference](https://voc0der.github.io/Coldarr/configuration/docker/#environment-variables).
 
 > [!NOTE]
 > The optional [Restore User Data After Move](https://github.com/voc0der/jellyfin-plugin-restore-userdata-after-move) Jellyfin plugin puts back the watch history a move leaves behind.
@@ -57,4 +57,4 @@ Review the [contributing guide](https://voc0der.github.io/Coldarr/development/co
 
 ## License
 
-[GPL-3.0](LICENSE.md). Radarr, Sonarr, Lidarr, Jellyfin, qBittorrent, Deluge, and Transmission logos in the web interface come from [selfh.st/icons](https://github.com/selfhst/icons), licensed [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+[GPL-3.0](LICENSE.md). Radarr, Sonarr, Lidarr, Jellyfin, Plex, qBittorrent, Deluge, and Transmission logos in the web interface come from [selfh.st/icons](https://github.com/selfhst/icons), licensed [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).

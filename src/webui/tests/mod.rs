@@ -21,6 +21,7 @@ mod downloads_settings;
 mod fakes;
 mod history;
 mod listen;
+mod media;
 mod orphans;
 mod plan;
 mod scheduler;

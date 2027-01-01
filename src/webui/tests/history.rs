@@ -40,7 +40,11 @@ impl Site {
         let (radarr, sonarr) = (engine.radarr.as_deref(), engine.sonarr.as_deref());
         self.server
             .link_cache
-            .refresh(radarr, sonarr, engine.jellyfin.as_deref())
+            .refresh(
+                radarr,
+                sonarr,
+                engine.media_library().map(|library| &**library),
+            )
             .unwrap();
     }
 

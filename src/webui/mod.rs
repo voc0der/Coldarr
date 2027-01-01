@@ -278,6 +278,9 @@ static ROUTES: LazyLock<Vec<Route>> = LazyLock::new(|| {
         get("/history/verify/status/partial", |s, _| s.verify_status()),
         get("/settings", |_, _| Response::found("/settings/connections")),
         get("/settings/connections", |s, _| s.connections_page(None)),
+        post("/settings/connections/media-server", |s, r| {
+            s.choose_media_server(r)
+        }),
         post("/settings/connections/download-client", |s, r| {
             s.choose_client(r)
         }),

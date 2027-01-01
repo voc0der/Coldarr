@@ -19,7 +19,7 @@ pub struct Inventory {
     pub items: Vec<ItemEval>,
     /// Non-fatal problems encountered while building the inventory that the operator
     /// should see but that shouldn't block report/plan/apply. Failure to fetch enabled
-    /// Jellyfin favorites is deliberately fatal instead: without that snapshot, Coldarr
+    /// favorites is deliberately fatal instead: without that snapshot, Coldarr
     /// cannot know which items must be kept on hot storage.
     pub warnings: Vec<String>,
     /// What downloads still in progress will write to each path's disk. The planner
@@ -29,8 +29,8 @@ pub struct Inventory {
 
 impl Engine {
     /// Checks every configured path, fetches the library from every enabled *arr app,
-    /// snapshots enabled Jellyfin favorites, and scores each item. It performs no
-    /// writes. If the Jellyfin snapshot fails, the entire build fails closed so no plan
+    /// snapshots the media server's favorites, and scores each item. It performs no
+    /// writes. If that snapshot fails, the entire build fails closed so no plan
     /// or apply can proceed without favorite protection.
     pub fn build_inventory(&self, now: Time) -> anyhow::Result<Inventory> {
         let storage = Storage::check(&self.config.tiers);
@@ -39,13 +39,13 @@ impl Engine {
         // sequentially they'd add up to that many backends' worth of network latency on
         // every plan/dashboard page load. The download client is read for the downloads still in
         // progress.
+        let media = self.media_library();
         let (movies, series, favorites, downloads) = thread::scope(|s| {
             let radarr = self.radarr.as_ref();
             let movies = radarr.map(|app| s.spawn(|| app.fetch_movies()));
             let sonarr = self.sonarr.as_ref();
             let series = sonarr.map(|app| s.spawn(|| app.fetch_series()));
-            let jellyfin = self.jellyfin.as_ref();
-            let favorites = jellyfin.map(|app| s.spawn(|| app.favorite_paths()));
+            let favorites = media.map(|app| s.spawn(|| app.favorite_paths()));
             let downloads = self.downloader().map(|app| s.spawn(|| app.torrents()));
             (
                 movies.map(join).unwrap_or(Ok(Vec::new())),
@@ -56,8 +56,9 @@ impl Engine {
         });
         let movies = movies.context("fetching movies from radarr")?;
         let series = series.context("fetching series from sonarr")?;
+        let server = self.config.media_server;
         let favorites = favorites.map_err(|err| {
-            anyhow!("fetching favorites from Jellyfin: {err:#}; refusing to continue because favorite protection could not be established")
+            anyhow!("fetching favorites from {}: {err:#}; refusing to continue because favorite protection could not be established", server.title())
         })?;
 
         let mut warnings = Vec::new();
@@ -80,7 +81,9 @@ impl Engine {
         }
 
         let items = movies.into_iter().chain(series).map(|mut item| {
-            item.jellyfin_favorite |= favorites.contains(&paths::clean(&item.path));
+            item.favorite = favorites
+                .contains(&paths::clean(&item.path))
+                .then_some(server);
             item.quality_cutoff_not_met = match item.arr_app {
                 ArrApp::Radarr => cutoffs.radarr_unmet_ids.contains(&item.id),
                 ArrApp::Sonarr => cutoffs.sonarr_unmet_ids.contains(&item.id),

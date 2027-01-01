@@ -2,7 +2,7 @@
 
 The Docker image runs the web interface on port `8478`. You need Docker
 Compose, a Radarr or Sonarr instance, and the storage paths you want to use
-as hot and cold tiers. Jellyfin is optional.
+as hot and cold tiers. Jellyfin or Plex is optional.
 
 ## 1. Download the compose file
 
@@ -52,9 +52,10 @@ Use addresses reachable from the Coldarr container. `localhost` inside the
 container refers to Coldarr itself; service names such as `radarr` only
 resolve when the containers share a Docker network.
 
-If you use Jellyfin, add its connection too. Every hot and cold path must
-be included in a Jellyfin library using the same paths. See
-[Jellyfin setup](configuration/jellyfin.md).
+If you use Jellyfin or Plex, add its connection too. Every hot and cold path
+must be included in one of its libraries using the same paths. See
+[Jellyfin setup](configuration/jellyfin.md) or
+[Plex setup](configuration/plex.md).
 
 ## 4. Add storage tiers
 

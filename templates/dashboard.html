@@ -29,7 +29,7 @@
   <div class="conn-row">
     {{ connection("radarr", "Radarr", connected.radarr) }}
     {{ connection("sonarr", "Sonarr", connected.sonarr) }}
-    {{ connection("jellyfin", "Jellyfin", connected.jellyfin) }}
+    {{ connection(media_server.app(), media_server.title(), connected.media) }}
     {% if connected.lidarr %}{{ connection("lidarr", "Lidarr", true) }}{% endif %}
     {% if let Some(client) = connected.client %}{{ connection(client.app(), client.title(), true) }}{% endif %}
   </div>

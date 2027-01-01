@@ -23,7 +23,9 @@ cp coldarr.example.yaml coldarr.yaml   # or add tiers via `coldarr serve`
 ```
 
 Radarr/Sonarr API keys are under **Settings > General** in each app. Jellyfin
-is optional and set up the same way, with `jellyfin` as the app name. So is
+is optional and set up the same way, with `jellyfin` as the app name. For
+[Plex](../configuration/plex.md) instead, use `plex` with `--token`, and add
+`media_server: plex` to `coldarr.yaml`. Also optional is
 Lidarr (`lidarr`), for [download tiering](../configuration/downloads.md),
 along with your download client. qBittorrent takes an API key (qBittorrent
 5.2+), a WebUI login, or just the URL if its WebUI skips authentication for
@@ -49,7 +51,7 @@ coldarr report   # tier usage + scored inventory, read-only
 coldarr plan     # builds and prints a move plan, makes no changes
 coldarr apply    # builds a plan, prompts, then executes it
 coldarr apply -y # skip the confirmation prompt (e.g. for cron/systemd)
-coldarr connections list|set|test|delete <radarr|sonarr|lidarr|jellyfin|qbittorrent|deluge|transmission>
+coldarr connections list|set|test|delete <radarr|sonarr|lidarr|jellyfin|plex|qbittorrent|deluge|transmission>
 coldarr serve    # run the web GUI, default port 8478
 coldarr version  # print the Coldarr version
 coldarr completion <bash|zsh|fish|elvish|powershell>  # print a shell's completion script

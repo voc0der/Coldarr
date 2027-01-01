@@ -65,8 +65,8 @@ refactor or throw more infrastructure at it.
 
 - Anything tagged `never-move` (or whatever you call it) in your config
 - Anything actively downloading or importing right now
-- Anything any Jellyfin user has favorited - and if you favorite something
-  that's already on cold, the next plan pulls it back to hot, evicting
+- Anything any Jellyfin user has favorited, or anything in a Plex collection
+  named Favorites - and if you favorite something that's already on cold, the next plan pulls it back to hot, evicting
   cold-eligible titles from hot first if that's what it takes to fit
 - Anything added recently (a grace period, before it's even considered)
 - Currently-airing TV, if you want that on
@@ -105,14 +105,14 @@ default so a big move doesn't spam you.
   drives - you find out one's gone missing or full from a notification, not
   from a failed transfer at 3am.
 - **Refresh Links Cache** - keeps the Plan/History pages' Links column
-  (deep links into Radarr/Sonarr/Jellyfin) current without hitting those
+  (deep links into Radarr/Sonarr and your media server) current without hitting those
   apps live on every page view.
 - **Scan Quality Cutoffs** - finds files that don't meet their quality
   profile's cutoff yet, so scoring keeps them on hot storage while
   Radarr/Sonarr are still going to replace them. Run the Plan always does
   this first anyway, so its data is current even with this job off.
 - **Scan for Orphaned Storage** - walks your tier paths for folders nothing
-  in Radarr, Sonarr, Lidarr, Jellyfin, or your download client tracks anymore, and
+  in Radarr, Sonarr, Lidarr, your media server, or your download client tracks anymore, and
   lists them on the Orphaned Storage page.
 
 Pick one or more **Weekly Omit Days** at the top of the page to create a
@@ -127,6 +127,6 @@ again.
 
 ## What it's not (yet)
 
-- No Plex - Jellyfin only, for now
+- One media server at a time - Jellyfin or Plex
 - No watch-history/play-count scoring - Favorites are in, that's it
 - One download client at a time - qBittorrent, Deluge or Transmission

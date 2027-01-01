@@ -229,8 +229,11 @@ impl Server {
         let (radarr, sonarr) = (engine.radarr.as_deref(), engine.sonarr.as_deref());
         match task {
             Task::RefreshLinks => {
-                self.link_cache
-                    .refresh(radarr, sonarr, engine.jellyfin.as_deref())?;
+                self.link_cache.refresh(
+                    radarr,
+                    sonarr,
+                    engine.media_library().map(|library| &**library),
+                )?;
             }
             Task::ScanCutoffs => engine.cutoffs.refresh(radarr, sonarr)?,
             Task::ScanOrphans => {
@@ -327,7 +330,7 @@ pub(super) fn orphan_sources(engine: &Engine) -> orphans::Sources {
         radarr: engine.radarr.clone(),
         sonarr: engine.sonarr.clone(),
         lidarr: engine.lidarr.clone(),
-        jellyfin: engine.jellyfin.clone(),
+        media_libraries: engine.media_libraries.clone(),
         downloaders: engine.downloaders.clone(),
         client: engine.config.torrents.client,
     }

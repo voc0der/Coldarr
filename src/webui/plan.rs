@@ -9,7 +9,6 @@ use super::web::Response;
 use super::{Nav, Server, filters};
 use crate::diskusage::gb;
 use crate::engine::{Engine, Inventory};
-use crate::jellyfin::USER_DATA_RESTORE_TASK_KEY;
 use crate::logf;
 use crate::mover;
 use crate::planner::{MoveEntry, Plan};
@@ -108,9 +107,9 @@ impl Server {
     }
 
     /// Starts a plan's moves - for the Apply button, and the scheduled task. Once they're
-    /// done, Jellyfin is brought up to date with whatever moved. With `restore_user_data`,
+    /// done, the media server is brought up to date with whatever moved. With `restore_user_data`,
     /// its user-data restore is started after that: once, when the complete plan is through
-    /// and Jellyfin has found every moved item at its new path.
+    /// and the server has found every moved item at its new path.
     pub(super) fn start_library_run(
         &self,
         engine: Engine,
@@ -119,7 +118,7 @@ impl Server {
         restore_user_data: bool,
     ) -> anyhow::Result<Arc<ApplyRun<MoveEntry>>> {
         let lock = self.begin_apply(&engine)?;
-        let follow_up = engine.start_jellyfin_follow_up();
+        let follow_up = engine.start_follow_up();
         let volumes = inventory.storage.volume_of();
         let mover = engine.arr_mover(follow_up.as_ref());
         let progress = mover::run(mover, &plan.entries, &volumes, engine.move_options());
@@ -128,8 +127,8 @@ impl Server {
             if result.moved().next().is_none() {
                 return;
             }
-            if let Err(err) = engine.notify_jellyfin_moved(result.moved(), follow_up.as_deref()) {
-                logf!("webui: jellyfin update after apply failed: {err:#}");
+            if let Err(err) = engine.finish_follow_up(result.moved(), follow_up.as_deref()) {
+                logf!("webui: media server update after apply failed: {err:#}");
                 return;
             }
             if restore_user_data {
@@ -142,7 +141,7 @@ impl Server {
 
     fn library_run_status(&self) -> Option<ApplyStatus> {
         let run = self.runs.lock().unwrap().library.clone()?;
-        ApplyStatus::library(&run, Time::now())
+        ApplyStatus::library(&run, self.config().media_server, Time::now())
     }
 
     pub(super) fn plan_run_status(&self) -> Response {
@@ -151,13 +150,13 @@ impl Server {
 }
 
 fn start_user_data_restore(engine: &Engine) {
-    let Some(jellyfin) = &engine.jellyfin else {
+    let Some(library) = engine.media_library() else {
         logf!(
-            "webui: cannot start Jellyfin user-data restore after apply: Jellyfin connection is not configured or enabled"
+            "webui: cannot start the user-data restore after apply: no media server is configured and enabled"
         );
         return;
     };
-    if let Err(err) = jellyfin.start_scheduled_task(USER_DATA_RESTORE_TASK_KEY) {
-        logf!("webui: starting Jellyfin user-data restore after apply failed: {err:#}");
+    if let Err(err) = library.restore_user_data() {
+        logf!("webui: starting the user-data restore after apply failed: {err:#}");
     }
 }

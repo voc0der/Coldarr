@@ -1,4 +1,4 @@
-//! Keeps the Radarr/Sonarr title slugs and item folders and Jellyfin item-ID/
+//! Keeps the Radarr/Sonarr title slugs and item folders and media server item-ID/
 //! server-ID lookups the web GUI's Links column needs to build a deep link into
 //! each app. This is reference data that rarely changes - an item's folder only
 //! when it moves - so it's refreshed on a schedule (see the "Refresh Links cache"
@@ -11,13 +11,13 @@ use anyhow::Context as _;
 use serde::{Deserialize, Serialize};
 
 use crate::arrapi::{LinkTarget, RadarrClient, SonarrClient};
-use crate::config::null_default;
-use crate::jellyfin;
+use crate::config::{MediaServer, null_default};
+use crate::medialibrary::MediaLibrary;
 use crate::store::FileStore;
 use crate::time::Time;
 
 /// Everything the Links column needs to build its links, without asking
-/// Radarr/Sonarr/Jellyfin live.
+/// Radarr/Sonarr/the media server live.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Snapshot {
@@ -25,18 +25,22 @@ pub struct Snapshot {
     pub radarr_title_slug_by_id: BTreeMap<i64, String>,
     #[serde(deserialize_with = "null_default")]
     pub sonarr_title_slug_by_id: BTreeMap<i64, String>,
-    /// Each item's current folder - what `jellyfin_path_to_id` is keyed by.
+    /// Each item's current folder - what `media_id_by_path` is keyed by.
     /// History records only the tier roots a move went between, so this is how a
-    /// History row finds its Jellyfin item, wherever the item lives now. Absent
+    /// History row finds its media server item, wherever the item lives now. Absent
     /// from a cache written before they existed, until its next refresh; the link
     /// is then just omitted.
     #[serde(deserialize_with = "null_default")]
     pub radarr_path_by_id: BTreeMap<i64, String>,
     #[serde(deserialize_with = "null_default")]
     pub sonarr_path_by_id: BTreeMap<i64, String>,
-    #[serde(deserialize_with = "null_default")]
-    pub jellyfin_path_to_id: HashMap<String, String>,
-    pub jellyfin_server_id: String,
+    /// The media server the IDs below are from. Another one's links can't be built with
+    /// them.
+    pub media_server: MediaServer,
+    #[serde(alias = "jellyfin_path_to_id", deserialize_with = "null_default")]
+    pub media_id_by_path: HashMap<String, String>,
+    #[serde(alias = "jellyfin_server_id")]
+    pub media_server_id: String,
     /// Zero until a refresh has succeeded at least once - callers use this to tell
     /// "nothing known yet" (e.g. a fresh install before its first scheduled
     /// refresh) from "refreshed, but nothing to report."
@@ -56,16 +60,16 @@ impl Store {
     }
 
     /// Fetches every piece of Links reference data (skipping whichever app isn't
-    /// configured) and replaces the snapshot. Partial data (e.g. Jellyfin
+    /// configured) and replaces the snapshot. Partial data (e.g. a media server
     /// configured but Radarr not) is normal, not an error - only a genuine fetch
     /// failure against a configured app fails the refresh, and leaves the snapshot
     /// as it was: half a refresh would mix a fresh Sonarr catalog with a stale
-    /// Jellyfin one.
+    /// media server one.
     pub fn refresh(
         &self,
         radarr: Option<&RadarrClient>,
         sonarr: Option<&SonarrClient>,
-        jellyfin: Option<&jellyfin::Client>,
+        media: Option<&dyn MediaLibrary>,
     ) -> anyhow::Result<()> {
         let mut next = Snapshot {
             refreshed_at: Time::now(),
@@ -83,13 +87,15 @@ impl Store {
                 .context("fetching sonarr link targets")?;
             (next.sonarr_title_slug_by_id, next.sonarr_path_by_id) = split(targets);
         }
-        if let Some(jellyfin) = jellyfin {
-            next.jellyfin_path_to_id = jellyfin
+        if let Some(media) = media {
+            let app = media.server().app();
+            next.media_server = media.server();
+            next.media_id_by_path = media
                 .library_item_ids()
-                .context("fetching jellyfin library item IDs")?;
-            next.jellyfin_server_id = jellyfin
+                .with_context(|| format!("fetching {app} library item IDs"))?;
+            next.media_server_id = media
                 .server_id()
-                .context("fetching jellyfin server ID")?;
+                .with_context(|| format!("fetching {app} server ID"))?;
         }
         self.0.update(|snapshot| *snapshot = next)
     }
@@ -107,6 +113,7 @@ fn split(targets: HashMap<i64, LinkTarget>) -> (BTreeMap<i64, String>, BTreeMap<
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::jellyfin;
     use crate::testserver::{Reply, Server};
 
     fn store() -> (tempfile::TempDir, String, Store) {
@@ -158,8 +165,8 @@ mod tests {
         assert_eq!(snapshot.radarr_path_by_id[&1], "/cold/Movie A");
         assert_eq!(snapshot.sonarr_title_slug_by_id[&7], "show-a");
         assert_eq!(snapshot.sonarr_path_by_id[&7], "/cold/Show A");
-        assert_eq!(snapshot.jellyfin_path_to_id["/cold/Show A"], "jf-7");
-        assert_eq!(snapshot.jellyfin_server_id, "server-1");
+        assert_eq!(snapshot.media_id_by_path["/cold/Show A"], "jf-7");
+        assert_eq!(snapshot.media_server_id, "server-1");
     }
 
     #[test]
@@ -191,7 +198,7 @@ mod tests {
         .unwrap();
         let snapshot = Store::load(&path).unwrap().get();
         assert_eq!(snapshot.radarr_title_slug_by_id[&1], "movie-a");
-        assert_eq!(snapshot.jellyfin_path_to_id["/cold/Movie A"], "jf-1");
+        assert_eq!(snapshot.media_id_by_path["/cold/Movie A"], "jf-1");
         assert!(snapshot.radarr_path_by_id.is_empty());
     }
 }

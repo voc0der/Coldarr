@@ -1,14 +1,15 @@
 # Connections
 
-Connection info for Radarr, Sonarr, Lidarr, Jellyfin, and your download
-client (a URL plus an API key or login) is **not** part of `coldarr.yaml`. It's
+Connection info for Radarr, Sonarr, Lidarr, your media server, and your download
+client (a URL plus an API key, token or login) is **not** part of `coldarr.yaml`. It's
 stored encrypted at rest, alongside the config file, in
 `connections.enc.json` (with a random key auto-generated on first run at
 `.coldarr.key` next to it). You can set/inspect it three ways, in order of
 precedence:
 
 1. **Environment variables** - `RADARR_URL` / `RADARR_API_KEY` (and
-   `SONARR_*`, `LIDARR_*`, `JELLYFIN_*`, plus `JELLYFIN_ENABLED`), and the
+   `SONARR_*`, `LIDARR_*`, `JELLYFIN_*`, plus `JELLYFIN_ENABLED`), `PLEX_URL` /
+   `PLEX_TOKEN`, and the
    [download client's](#download-clients). If set, these always win, regardless of what's stored - useful for infra-as-code
    deployments that don't want to touch the GUI at all.
 2. **The web GUI's Connections page** (**Settings > Connections**) - fill in
@@ -26,8 +27,8 @@ precedence:
 
 Radarr and Sonarr are what Coldarr tiers. The rest are optional:
 
-- **Jellyfin** keeps Favorites on hot storage and refreshes moved items - see
-  [Jellyfin](jellyfin.md).
+- **Jellyfin or Plex** keeps Favorites on hot storage and refreshes moved items -
+  see [Media servers](#media-servers).
 - **qBittorrent, Deluge or Transmission** turns on download tiering: finished
   downloads move from the download drive to seed storage once they've
   settled, and can be removed once their trackers' seeding requirements are
@@ -41,6 +42,20 @@ casual exposure (pasted into a support thread, an accidentally-committed
 volume backup) - not against an attacker who already has read access to
 the container/filesystem, since the key lives right next to the
 ciphertext on the same volume.
+
+## Media servers
+
+Coldarr works with one media server at a time: the one picked under **Media
+server** on the Connections page, or as `media_server` in `coldarr.yaml`. It's
+Jellyfin unless you change it.
+
+| Server | URL | Signs in with | Environment variables |
+| --- | --- | --- | --- |
+| [Jellyfin](jellyfin.md) | `http://jellyfin:8096` | An API key | `JELLYFIN_URL`, `JELLYFIN_API_KEY` |
+| [Plex](plex.md) | `http://plex:32400` | The server owner's token | `PLEX_URL`, `PLEX_TOKEN` |
+
+If you leave the other one connected, its movies and shows still don't count as
+orphaned storage.
 
 ## Download clients
 
@@ -62,7 +77,7 @@ whitelists), add Coldarr's address and the host name in its URL.
 
 ## External URLs
 
-Radarr, Sonarr, and Jellyfin each also take an optional external URL.
+Radarr, Sonarr, Jellyfin, and Plex each also take an optional external URL.
 It's used only to build the clickable links in the Plan and History pages'
 Links column - e.g. a public hostname your reverse proxy exposes instead of
 the connection URL. Left blank, links fall back to the connection URL. The

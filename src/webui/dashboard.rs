@@ -4,7 +4,7 @@ use askama::Template;
 
 use super::web::Response;
 use super::{Nav, Server, filters};
-use crate::config::DownloadClient;
+use crate::config::{DownloadClient, MediaServer};
 use crate::diskusage::{Usage, gb};
 use crate::engine::{Engine, Inventory};
 use crate::model::Tier;
@@ -18,6 +18,8 @@ struct Dashboard {
     nav: Nav,
     error: Option<anyhow::Error>,
     warnings: Vec<String>,
+    /// The media server in use, connected or not.
+    media_server: MediaServer,
     connected: Connected,
     items: usize,
     protected: usize,
@@ -35,7 +37,7 @@ struct Dashboard {
 struct Connected {
     radarr: bool,
     sonarr: bool,
-    jellyfin: bool,
+    media: bool,
     lidarr: bool,
     client: Option<DownloadClient>,
 }
@@ -159,6 +161,7 @@ impl Server {
             nav: self.nav(),
             error: None,
             warnings: Vec::new(),
+            media_server: self.config().media_server,
             connected: Connected::default(),
             items: 0,
             protected: 0,
@@ -208,7 +211,7 @@ impl Dashboard {
         self.connected = Connected {
             radarr: engine.radarr.is_some(),
             sonarr: engine.sonarr.is_some(),
-            jellyfin: engine.jellyfin.is_some(),
+            media: engine.media_library().is_some(),
             lidarr: engine.lidarr.is_some(),
             client: engine.downloader().map(|_| engine.config.torrents.client),
         };

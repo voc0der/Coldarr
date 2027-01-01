@@ -30,7 +30,7 @@ impl Session<'_> {
         }
 
         let _lock = Lock::acquire(&self.config_dir())?;
-        let follow_up = engine.start_jellyfin_follow_up();
+        let follow_up = engine.start_follow_up();
 
         self.print("\nApplying - one move at a time per destination volume, so this can take a while for large plans:\n");
         let progress = mover::run(
@@ -54,10 +54,16 @@ impl Session<'_> {
             }
         }
 
-        if moved > 0 && engine.jellyfin.is_some() {
-            self.print("Finishing Jellyfin's refresh of the moved items...\n");
-            if let Err(err) = engine.notify_jellyfin_moved(result.moved(), follow_up.as_deref()) {
-                self.warn(format_args!("warning: jellyfin update: {err:#}"));
+        if moved > 0
+            && let Some(library) = engine.media_library()
+        {
+            let server = library.server();
+            self.print(format_args!(
+                "Finishing {}'s refresh of the moved items...\n",
+                server.title()
+            ));
+            if let Err(err) = engine.finish_follow_up(result.moved(), follow_up.as_deref()) {
+                self.warn(format_args!("warning: {} update: {err:#}", server.app()));
             }
         }
 

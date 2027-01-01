@@ -1,6 +1,5 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use super::moved::{MAX_RESOLVE_POLL_INTERVAL, resolve_backoff_ceiling};
 use super::*;
 use crate::logging::capture;
 use crate::testserver::{Reply, Request, Server};
@@ -8,8 +7,10 @@ use crate::testserver::{Reply, Request, Server};
 /// Polls fast enough that a retry test finishes in milliseconds.
 fn client(server: &Server) -> Client {
     Client {
-        resolve_poll_interval: Duration::from_millis(1),
-        resolve_timeout: Duration::from_secs(10),
+        patience: Patience {
+            interval: Duration::from_millis(1),
+            timeout: Duration::from_secs(10),
+        },
         ..Client::new(&server.url, "key")
     }
 }
@@ -49,12 +50,9 @@ fn one_user(items: impl Fn(&Request) -> Reply + Send + Sync + 'static) -> Server
 /// other test would notice: the servers here never check credentials.
 #[test]
 fn reads_and_writes_are_authorized() {
-    let server = Server::fixed(
-        200,
-        r#"{"Version": "10.9.0", "ServerName": "home", "Id": "abc"}"#,
-    );
+    let server = Server::fixed(200, r#"{"Version": "10.9.0", "Id": "abc"}"#);
     let c = Client::new(&format!("{}/", server.url), "key");
-    assert_eq!(c.ping().unwrap(), ("10.9.0".into(), "home".into()));
+    assert_eq!(c.version().unwrap(), "10.9.0");
     assert_eq!(c.server_id().unwrap(), "abc");
     c.refresh_library().unwrap();
     let requests = server.requests();
@@ -161,7 +159,7 @@ fn writes_with_nothing_to_say_are_skipped() {
 #[test]
 fn unusable_answers_are_errors() {
     for server in [Server::fixed(502, "down"), Server::fixed(200, r#"{"Id": "#)] {
-        assert!(client(&server).ping().is_err());
+        assert!(client(&server).version().is_err());
         assert!(client(&server).server_id().is_err());
     }
     let cut_short = Server::new(|_| Reply {
@@ -169,16 +167,16 @@ fn unusable_answers_are_errors() {
         ..Reply::ok("{}")
     });
     let c = client(&cut_short);
-    assert!(error(c.ping()).contains("GET /System/Info: reading response"));
+    assert!(error(c.version()).contains("GET /System/Info: reading response"));
     assert!(error(c.refresh_library()).contains("POST /Library/Refresh: reading response"));
 
     let malformed = Client::new("http://jellyfin host:8096", "key");
-    assert!(error(malformed.ping()).contains("building request"));
+    assert!(error(malformed.version()).contains("building request"));
     assert!(error(malformed.refresh_library()).contains("building request"));
 
     let address = Server::unreachable();
     let gone = Client::new(&address, "key");
-    assert!(error(gone.ping()).starts_with("GET /System/Info: "));
+    assert!(error(gone.version()).starts_with("GET /System/Info: "));
     assert!(error(gone.refresh_item("unreachable-item")).contains("unreachable-item/Refresh: "));
     // A failed write is logged: its outcome is otherwise invisible.
     assert!(capture::contains(
@@ -297,10 +295,8 @@ const MOVED_MOVIE: &str = r#"{"Items": [{"Id": "cold-movie-1", "Type": "Movie",
 #[test]
 fn resolves_the_new_path_and_refreshes_that_item() {
     let server = one_user(|_| Reply::ok(MOVED_MOVIE));
-    let mut c = client(&server);
-    // Unset poll settings mean the defaults, not "out of time".
-    (c.resolve_poll_interval, c.resolve_timeout) = Default::default();
-    c.resolve_and_refresh(&[moved("Movie A", "/cold/Movie A")])
+    client(&server)
+        .resolve_and_refresh(&[moved("Movie A", "/cold/Movie A")])
         .unwrap();
     assert_eq!(writes(&server), ["POST /Items/cold-movie-1/Refresh"]);
 }
@@ -311,7 +307,7 @@ fn resolves_the_new_path_and_refreshes_that_item() {
 fn every_unresolved_item_is_reported() {
     let server = one_user(|_| Reply::ok(r#"{"Items": []}"#));
     let mut c = client(&server);
-    c.resolve_timeout = Duration::from_millis(200);
+    c.patience.timeout = Duration::from_millis(200);
     let e = error(c.resolve_and_refresh(&[
         moved("The Thing", "/cold/The Thing (1982)"),
         moved("The Thing", "/cold/The Thing (2011)"),
@@ -328,19 +324,6 @@ fn every_unresolved_item_is_reported() {
     assert!((2..=60).contains(&polls), "polled {polls} times");
 }
 
-#[test]
-fn backoff_never_polls_faster_than_configured() {
-    let secs = Duration::from_secs;
-    let ceiling = resolve_backoff_ceiling;
-    assert_eq!(ceiling(secs(10)), MAX_RESOLVE_POLL_INTERVAL);
-    assert_eq!(ceiling(Duration::from_millis(1)), Duration::from_millis(8));
-    assert_eq!(
-        ceiling(MAX_RESOLVE_POLL_INTERVAL),
-        MAX_RESOLVE_POLL_INTERVAL
-    );
-    assert_eq!(ceiling(secs(300)), secs(300));
-}
-
 /// However long the poll interval, the library is looked at once more when time runs
 /// out, even if the look before that ran past the deadline.
 #[test]
@@ -355,8 +338,8 @@ fn takes_a_last_look_at_the_deadline() {
             Reply::ok(r#"{"Items": []}"#)
         });
         let mut c = client(&server);
-        c.resolve_poll_interval = Duration::from_secs(3600);
-        c.resolve_timeout = Duration::from_millis(50);
+        c.patience.interval = Duration::from_secs(3600);
+        c.patience.timeout = Duration::from_millis(50);
         c.resolve_and_refresh(&[moved("Movie A", "/cold/Movie A")])
             .unwrap();
         assert_eq!(writes(&server), ["POST /Items/cold-movie-1/Refresh"]);
